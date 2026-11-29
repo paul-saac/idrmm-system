@@ -1,6 +1,7 @@
 "use client";
 
-import { ProjectWriteButton } from "@/components/projects/project-access-context";
+import { usePortal } from "@/components/portal/portal-context";
+import { ProjectWriteButton, useProjectCanEdit } from "@/components/projects/project-access-context";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Fragment, useActionState, useMemo, useRef, useState } from "react";
 import {
@@ -222,6 +223,9 @@ export function MaterialsMonitoringView({
   usage: ProgressMaterialUsage[];
   onOpenProgressLog: (itemKey: string, entryDate: string) => void;
 }) {
+  const { isAdmin } = usePortal();
+  const canEditProject = useProjectCanEdit();
+  const canManageManualMaterials = isAdmin && canEditProject;
   const [statusFilter, setStatusFilter] = useState<MaterialRecordStatus | "all">("all");
   const [query, setQuery] = useState("");
   const [ascending, setAscending] = useState(true);
@@ -327,7 +331,7 @@ export function MaterialsMonitoringView({
           )}
         </div>
         {view === "materials" ? (
-          <ProjectWriteButton
+          canManageManualMaterials && <ProjectWriteButton
             type="button"
             onClick={() => setFormModal({ mode: "add" })}
             title="Add a stock record"
@@ -682,7 +686,7 @@ export function MaterialsMonitoringView({
                                         <span className={`text-xs ${STOCK_STATUS[material.status].style}`}>
                                           {STOCK_STATUS[material.status].label}
                                         </span>
-                                        <span className="ml-auto flex items-center gap-1">
+                                        {canManageManualMaterials && <span className="ml-auto flex items-center gap-1">
                                           <ProjectWriteButton
                                             type="button"
                                             onClick={() => setFormModal({ mode: "edit", material })}
@@ -697,7 +701,7 @@ export function MaterialsMonitoringView({
                                             projectId={projectId}
                                             materialName={material.materialName}
                                           />
-                                        </span>
+                                        </span>}
                                       </div>
                                     ))}
                                   </div>
@@ -733,7 +737,7 @@ export function MaterialsMonitoringView({
       </div>
 
       <Modal
-        open={formModal !== null}
+        open={canManageManualMaterials && formModal !== null}
         onClose={() => setFormModal(null)}
         title={formModal?.mode === "edit" ? "Edit Material" : "Add Material"}
       >

@@ -2,7 +2,7 @@
 
 import { revalidateProjectPaths } from "@/lib/projects/revalidate";
 import { createClient } from "@/lib/supabase/server";
-import { requireProjectAccess } from "@/lib/auth/project-access";
+import { requireProjectPurchaseAccess } from "@/lib/auth/project-access";
 import { nextMaterialCode } from "@/lib/materials/codes";
 import type { MaterialStatus } from "@/lib/materials/data";
 
@@ -38,7 +38,7 @@ export async function createProjectMaterial(
   _prevState: MaterialActionState,
   formData: FormData
 ): Promise<MaterialActionState> {
-  const profile = await requireProjectAccess(projectId);
+  const profile = await requireProjectPurchaseAccess(projectId);
   if (!profile) {
     return { error: "You are not authorized to add materials." };
   }
@@ -77,7 +77,7 @@ export async function updateProjectMaterial(
   _prevState: MaterialActionState,
   formData: FormData
 ): Promise<MaterialActionState> {
-  const profile = await requireProjectAccess(projectId);
+  const profile = await requireProjectPurchaseAccess(projectId);
   if (!profile) {
     return { error: "You are not authorized to edit materials." };
   }
@@ -97,7 +97,8 @@ export async function updateProjectMaterial(
       unit: fields.unit || null,
       status: fields.status,
     })
-    .eq("id", materialId);
+    .eq("id", materialId)
+    .eq("project_id", projectId);
 
   if (error) {
     console.error("[updateProjectMaterial] Supabase update failed:", error.message);
@@ -114,7 +115,7 @@ export async function deleteProjectMaterial(
   _prevState: MaterialActionState,
   _formData: FormData
 ): Promise<MaterialActionState> {
-  const profile = await requireProjectAccess(projectId);
+  const profile = await requireProjectPurchaseAccess(projectId);
   if (!profile) {
     return { error: "You are not authorized to delete materials." };
   }
@@ -123,7 +124,8 @@ export async function deleteProjectMaterial(
   const { error } = await supabase
     .from("project_materials")
     .delete()
-    .eq("id", materialId);
+    .eq("id", materialId)
+    .eq("project_id", projectId);
 
   if (error) {
     console.error("[deleteProjectMaterial] Supabase delete failed:", error.message);

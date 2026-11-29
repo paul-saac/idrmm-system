@@ -31,7 +31,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const id = Number(form.get("purchaseId"));
     if (!["create", "edit", "delete", "receive"].includes(operation) || operation !== "create" && (!Number.isSafeInteger(id) || id <= 0))
       return Response.json({ error: "Invalid purchase action." }, { status: 400, headers });
-    // Each function enforces the existing Owner/Administrator role, project access,
+    // Each function enforces the operation-specific role, project access,
     // active session, database guards, and duplicate/concurrent receipt protection.
     const result = operation === "create" ? await saveMaterialPurchase(projectId, form)
       : operation === "edit" ? await editMaterialPurchase(projectId, id, form)

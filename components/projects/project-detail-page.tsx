@@ -292,6 +292,7 @@ async function ProjectDetailContent({
       costEstimate={costEstimate}
       materialsCounts={materialsCounts}
       materialPurchases={materialPurchases}
+      isAssignedProjectManager={sessionProfile?.role === "project_manager" && project.projectManagerId === sessionProfile.id}
       materialRecords={materialRecords}
       recentMaterialUsage={progressMaterialUsage}
       materialRequests={materialRequests}

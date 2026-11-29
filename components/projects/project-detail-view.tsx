@@ -270,6 +270,7 @@ function ProjectDetailContent({
   costEstimate: serverCostEstimate,
   materialsCounts,
   materialPurchases = [],
+  isAssignedProjectManager,
   materialRecords,
   recentMaterialUsage,
   materialRequests,
@@ -304,6 +305,7 @@ function ProjectDetailContent({
   costEstimate: CostEstimate;
   materialsCounts: MaterialsOverviewCounts;
   materialPurchases?: MaterialPurchase[];
+  isAssignedProjectManager: boolean;
   /** Every material the project has, each once — planned, used, in
    * stock (buildMaterialRecords) — the Materials tab's Material record. */
   materialRecords: MaterialRecord[];
@@ -826,6 +828,7 @@ function ProjectDetailContent({
               categories={costEstimate.categories}
               usage={recentMaterialUsage}
               initialPurchases={materialPurchases}
+              isAssignedProjectManager={isAssignedProjectManager}
               onStocksChange={setLiveStocks}
               stockNotice={searchParams.get("stockNotice")}
             />

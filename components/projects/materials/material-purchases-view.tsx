@@ -158,6 +158,7 @@ export function MaterialPurchasesView({
   categories = [],
   usage,
   initialPurchases,
+  isAssignedProjectManager = false,
   onStocksChange,
   stockNotice,
 }: {
@@ -165,6 +166,7 @@ export function MaterialPurchasesView({
   categories?: readonly CostCategory[];
   usage: ProgressMaterialUsage[];
   initialPurchases?: MaterialPurchase[];
+  isAssignedProjectManager?: boolean;
   onStocksChange?: (stocks: MaterialStockItem[]) => void;
   stockNotice?: string | null;
 }) {
@@ -173,6 +175,7 @@ export function MaterialPurchasesView({
   const { isAdmin } = usePortal();
   const canEditProject = useProjectCanEdit();
   const canManagePurchases = isAdmin && canEditProject;
+  const canRecordPurchases = canEditProject && (isAdmin || isAssignedProjectManager);
 
   const [rows, setRows] = useState<MaterialPurchase[]>(() => initialPurchases ?? []);
   const [loading, setLoading] = useState(() => !initialPurchases);
@@ -287,7 +290,7 @@ export function MaterialPurchasesView({
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!canManagePurchases || savingRef.current) return;
+    if (!(editingPurchase ? canManagePurchases : canRecordPurchases) || savingRef.current) return;
     if (!editingPurchase && items.some(item => receivedQuantityError(item, true))) {
       setShowReceivedErrors(true);
       return;
@@ -394,7 +397,7 @@ export function MaterialPurchasesView({
             {view === "purchases" ? `${rows.length} ${rows.length === 1 ? "purchase" : "purchases"}` : `${stocks.length} ${stocks.length === 1 ? "material" : "materials"}`}
           </span>
         </div>
-        {canManagePurchases && <ProjectWriteButton
+        {canRecordPurchases && <ProjectWriteButton
           type="button"
           onClick={() => {
             setEditingPurchase(null);
@@ -472,7 +475,7 @@ export function MaterialPurchasesView({
                   <th className="px-4 py-3 text-right">Received</th>
                   <th className="px-4 py-3">Procurement status</th>
                   <th className="px-4 py-3">Invoice #</th>
-                  {canManagePurchases && <th className="px-4 py-3 text-right">Actions</th>}
+                  {canRecordPurchases && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -520,19 +523,42 @@ export function MaterialPurchasesView({
                           <span className="text-zinc-400">—</span>
                         )}
                       </td>
-                      {canManagePurchases && <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={event => event.stopPropagation()}>
+                      {canRecordPurchases && <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={event => event.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2">
-                        <span className="inline-flex size-6 shrink-0">{Number(r.received_quantity) < Number(r.quantity) && <button type="button" aria-label="Record received materials" title="Record received materials" onClick={() => { setRecordingDelivery(true); setDeliveryTarget(r); }} className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 hover:text-zinc-700"><PackageCheck aria-hidden="true" className="size-4" /></button>}</span>
-                        <ProjectWriteButton type="button" aria-label="Edit purchase" title="Edit purchase" disabled={busy || busyId === r.id} onClick={() => openEdit(r)} className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center text-zinc-400 transition hover:text-zinc-700 disabled:opacity-50"><EditIcon aria-hidden="true" className="size-4" /></ProjectWriteButton>
-                        <ProjectWriteButton
-                          type="button"
-                          disabled={busyId === r.id}
-                          onClick={() => { setDeleteTarget(r); setDeleteError(null); }}
-                          title="Delete purchase"
-                          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition hover:text-red-600 disabled:opacity-50"
-                        >
-                          <Trash2 className="size-4" />
-                        </ProjectWriteButton>
+                          <span className="inline-flex size-6 shrink-0">
+                            {Number(r.received_quantity) < Number(r.quantity) && (
+                              <button
+                                type="button"
+                                aria-label="Record received materials"
+                                title="Record received materials"
+                                onClick={() => { setRecordingDelivery(true); setDeliveryTarget(r); }}
+                                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 hover:text-zinc-700"
+                              >
+                                <PackageCheck aria-hidden="true" className="size-4" />
+                              </button>
+                            )}
+                          </span>
+                          {canManagePurchases && <>
+                            <ProjectWriteButton
+                              type="button"
+                              aria-label="Edit purchase"
+                              title="Edit purchase"
+                              disabled={busy || busyId === r.id}
+                              onClick={() => openEdit(r)}
+                              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center text-zinc-400 transition hover:text-zinc-700 disabled:opacity-50"
+                            >
+                              <EditIcon aria-hidden="true" className="size-4" />
+                            </ProjectWriteButton>
+                            <ProjectWriteButton
+                              type="button"
+                              disabled={busyId === r.id}
+                              onClick={() => { setDeleteTarget(r); setDeleteError(null); }}
+                              title="Delete purchase"
+                              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 transition hover:text-red-600 disabled:opacity-50"
+                            >
+                              <Trash2 className="size-4" />
+                            </ProjectWriteButton>
+                          </>}
                         </div>
                       </td>}
                     </tr>
@@ -570,7 +596,7 @@ export function MaterialPurchasesView({
       </div>
 
       <Modal
-        open={canManagePurchases && openModal}
+        open={openModal && (editingPurchase ? canManagePurchases : canRecordPurchases)}
         title={editingPurchase ? "Edit purchase" : "Record material purchase"}
         icon={<FileText className="size-5" />}
         onClose={() => {
@@ -845,7 +871,7 @@ export function MaterialPurchasesView({
         </ModalFooter>
       </Modal>
 
-      {deliveryTarget && <MaterialDeliveryModal key={deliveryTarget.id} projectId={projectId} purchase={deliveryTarget} canUpdate={canManagePurchases} startRecording={recordingDelivery}
+      {deliveryTarget && <MaterialDeliveryModal key={deliveryTarget.id} projectId={projectId} purchase={deliveryTarget} canUpdate={canRecordPurchases} startRecording={recordingDelivery}
         onClose={() => setDeliveryTarget(null)} onSaved={purchase => {
           mutationVersion.current++;
           setRows(current => current.map(row => row.id === purchase.id ? { ...row, ...purchase } : row));
@@ -861,7 +887,7 @@ export function MaterialPurchasesView({
       {/* Material Stock Selection Modal */}
       <MaterialStockPickerModal
         key={stockModalItemIndex ?? "closed"}
-        open={canManagePurchases && openModal && stockModalItemIndex !== null}
+        open={canRecordPurchases && openModal && stockModalItemIndex !== null}
         stocks={stocks}
         plannedMaterials={plannedMaterials}
         onSelectPlanned={(material) => {

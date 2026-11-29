@@ -24,7 +24,7 @@ export async function loadMaterialUsageStocks(projectId: number, workDate?: stri
 
 export async function saveMaterialPurchase(projectId: number, form: FormData) {
   try {
-    const profile = await requireProjectPurchaseAccess(projectId);
+    const profile = await requireProjectPurchaseAccess(projectId, "record");
     if (!profile) return { error: "Project access denied." };
 
     const date = String(form.get("date") ?? "").trim();
@@ -82,7 +82,7 @@ export async function saveMaterialPurchase(projectId: number, form: FormData) {
           const attachments: PurchaseAttachment[] = [];
           for (const file of filesByItem[i]) {
             const extension = { "application/pdf": "pdf", "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg" }[file.type];
-            const path = `${projectId}/${crypto.randomUUID()}.${extension}`;
+            const path = `${projectId}/${profile.id}/${crypto.randomUUID()}.${extension}`;
             const { error } = await client.storage.from("purchase-receipts").upload(path, file, { contentType: file.type, upsert: false });
             if (error) throw new Error(`Could not upload "${file.name}". Your purchase has not been saved. Please try again.`);
             uploadedPaths.push(path);
@@ -286,7 +286,7 @@ export async function updateMaterialReceipt(
 /** Append one actual delivery; do not replace received totals or count an order as stock. */
 export async function recordMaterialDelivery(projectId: number, id: number, input: { quantity: number; previous: number; date: string; requestId: string }) {
   try {
-    if (!(await requireProjectPurchaseAccess(projectId))) return { error: "Project access denied." };
+    if (!(await requireProjectPurchaseAccess(projectId, "record"))) return { error: "Project access denied." };
     if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity > 1e9 || Math.abs(input.quantity * 1000 - Math.round(input.quantity * 1000)) > 0.000001 || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !/^[0-9a-f-]{36}$/i.test(input.requestId)) return { error: "Enter a valid delivery date and positive quantity with up to 3 decimal places." };
     validateActualReceiptDate(input.date);
     const client = await createClient();

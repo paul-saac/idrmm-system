@@ -47,10 +47,19 @@ export async function requireProjectPlanningAccess(projectId: number): Promise<S
   return profile && (isAdminRole(profile.role) || profile.role === "project_manager") ? profile : null;
 }
 
-/** Purchases are recorded centrally by the Owner/Administrator. */
-export async function requireProjectPurchaseAccess(projectId: number): Promise<SessionProfile | null> {
+/** The assigned Project Manager records purchases and receipts. Administrators also manage existing records. */
+export async function requireProjectPurchaseAccess(
+  projectId: number,
+  operation: "record" | "manage" = "manage"
+): Promise<SessionProfile | null> {
   const profile = await requireProjectAccess(projectId);
-  return profile && isAdminRole(profile.role) ? profile : null;
+  if (!profile || isAdminRole(profile.role)) return profile;
+  if (operation !== "record" || profile.role !== "project_manager") return null;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("projects").select("id")
+    .eq("id", projectId).eq("project_manager_id", profile.id).maybeSingle();
+  return data && !error ? profile : null;
 }
 
 /** Actions with no project context (e.g. document extraction) that both
