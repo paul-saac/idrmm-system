@@ -1,5 +1,5 @@
 import type { UserRole } from "@/lib/auth/roles";
-import type { MaterialPurchase } from "@/lib/materials/purchases-model";
+import type { MaterialPurchase, MaterialDelivery } from "@/lib/materials/purchases-model";
 import type { CloseoutRecord } from "@/lib/reports/closeout-model";
 import type { PunchItem } from "@/lib/reports/punch-list-model";
 import type { QualityInspection } from "@/lib/reports/quality-inspection-model";
@@ -43,10 +43,16 @@ export interface Database {
       };
 
       material_purchases: {
-        Row: MaterialPurchase;
-        Insert: Omit<MaterialPurchase,"id" | "amount" | "created_at">;
-        Update: { received_quantity?: number };
+        Row: Omit<MaterialPurchase, "deliveries" | "planned_stock_threshold">;
+        Insert: Omit<MaterialPurchase,"id" | "amount" | "created_at" | "planned_stock_threshold" | "deliveries">;
+        Update: Partial<Pick<MaterialPurchase, "purchase_date" | "supplier" | "invoice_number" | "material_name" | "unit" | "quantity" | "unit_price" | "price_amount" | "received_quantity" | "replenishment_days" | "expected_delivery_date">>;
         Relationships: [];
+      };
+      material_purchase_receipts: {
+        Row: MaterialDelivery & { request_id: string };
+        Insert: never;
+        Update: never;
+        Relationships: [{ foreignKeyName: "material_purchase_receipts_purchase_id_fkey"; columns: ["purchase_id"]; isOneToOne: false; referencedRelation: "material_purchases"; referencedColumns: ["id"] }];
       };
       account_invitations: {
         Row: { id: string; email: string; role: UserRole; invited_by: string; created_at: string };
@@ -132,6 +138,9 @@ export interface Database {
           id: number;
           project_name: string;
           location: string | null;
+          location_city_id: number | null;
+          location_latitude: number | null;
+          location_longitude: number | null;
           allocated_budget: number | null;
           default_labor_cost_percent: number | null;
           start_date: string | null;
@@ -162,6 +171,9 @@ export interface Database {
         Insert: {
           project_name: string;
           location?: string | null;
+          location_city_id?: number | null;
+          location_latitude?: number | null;
+          location_longitude?: number | null;
           allocated_budget?: number | null;
           default_labor_cost_percent?: number | null;
           start_date?: string | null;
@@ -180,6 +192,9 @@ export interface Database {
         Update: {
           project_name?: string;
           location?: string | null;
+          location_city_id?: number | null;
+          location_latitude?: number | null;
+          location_longitude?: number | null;
           allocated_budget?: number | null;
           default_labor_cost_percent?: number | null;
           start_date?: string | null;
@@ -269,6 +284,7 @@ export interface Database {
           /** See 0072_estimate_category_milestone.sql — only a task-less
            * category's own; ignored once it has tasks. */
           is_milestone: boolean;
+          weather_sensitive: boolean;
           predecessor_category_id: number | null;
           predecessor_task_id: number | null;
           /** See 0047_category_labor_estimate.sql's own comment — only
@@ -309,6 +325,7 @@ export interface Database {
           planned_end_date?: string | null;
           priority?: string;
           is_milestone?: boolean;
+          weather_sensitive?: boolean;
           predecessor_category_id?: number | null;
           predecessor_task_id?: number | null;
           category_labor_estimate?: number;
@@ -329,6 +346,7 @@ export interface Database {
           planned_end_date?: string | null;
           priority?: string;
           is_milestone?: boolean;
+          weather_sensitive?: boolean;
           predecessor_category_id?: number | null;
           predecessor_task_id?: number | null;
           category_labor_estimate?: number;
@@ -360,6 +378,7 @@ export interface Database {
           planned_end_date: string | null;
           predecessor_task_id: number | null;
           is_milestone: boolean;
+          weather_sensitive: boolean;
           predecessor_category_id: number | null;
           priority: string;
           /** See 0041_material_line_costs.sql's own comment — a task's
@@ -392,6 +411,7 @@ export interface Database {
           predecessor_task_id?: number | null;
           predecessor_category_id?: number | null;
           is_milestone?: boolean;
+          weather_sensitive?: boolean;
           priority?: string;
           material_direct_quantity?: number;
           material_direct_unit?: string | null;
@@ -414,6 +434,7 @@ export interface Database {
           predecessor_task_id?: number | null;
           predecessor_category_id?: number | null;
           is_milestone?: boolean;
+          weather_sensitive?: boolean;
           priority?: string;
           material_direct_quantity?: number;
           material_direct_unit?: string | null;
@@ -468,10 +489,10 @@ export interface Database {
           recipient_id: string;
           actor_id: string | null;
           actor_name: string | null;
-          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock";
+          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "baseline_saved";
           project_id: number;
           project_name: string;
-          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock";
+          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
           item_id: number;
           item_name: string;
           entry_date: string;
@@ -482,10 +503,10 @@ export interface Database {
           recipient_id: string;
           actor_id?: string | null;
           actor_name?: string | null;
-          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock";
+          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "baseline_saved";
           project_id: number;
           project_name: string;
-          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock";
+          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
           item_id: number;
           item_name: string;
           entry_date: string;
@@ -873,6 +894,7 @@ export interface Database {
         // The override history — every saved or deleted Daily Progress
         // Update, who and exactly when, append-only. See 0071.
         Row: {
+          late_entry_reason: string;
           remarks: string;
           photos: unknown;
           id: number;
@@ -895,6 +917,7 @@ export interface Database {
           created_at: string;
         };
         Insert: {
+          late_entry_reason?: string;
           remarks?: string;
           photos?: unknown;
           project_id: number;
@@ -1636,6 +1659,17 @@ export interface Database {
     Views: Record<string, never>;
     // See 0051_foreman_project_access.sql.
     Functions: {
+      record_material_delivery: {
+        Args: { p_project_id: number; p_purchase_id: number; p_quantity: number; p_received_date: string; p_previous: number; p_request_id: string };
+        Returns: MaterialPurchase;
+      };
+      list_schedule_baselines: { Args: { p_project_id: number }; Returns: unknown };
+      clear_schedule_baseline: { Args: { p_project_id: number; p_slot: number; p_expected_id: number }; Returns: undefined };
+      save_schedule_baseline: { Args: { p_project_id: number; p_name: string; p_reason: string; p_slot: number; p_expected_id: number | null }; Returns: unknown };
+      save_current_progress_log: {
+        Args: { p_project_id: number; p_kind: string; p_item_id: number; p_input: unknown };
+        Returns: { id: number; createdAt: string };
+      };
       close_safety_incident: {
         Args: { p_project_id: number; p_incident_id: number; p_findings: string; p_action_taken: string; p_attachments: import("@/lib/incidents/model").IncidentAttachment[] };
         Returns: Incident;
@@ -1678,6 +1712,8 @@ export interface Database {
         Args: { p_project_id: number; p_changes: unknown };
         Returns: undefined;
       };
+      linked_schedule_context: { Args: { p_project_id: number }; Returns: unknown };
+      apply_linked_schedule_changes: { Args: { p_project_id: number; p_version: string; p_changes: unknown }; Returns: undefined };
       save_estimate_successor: {
         Args: { p_project_id: number; p_source_kind: string; p_source_id: number; p_successor_kind: string | null;
           p_successor_id: number | null; p_milestone?: boolean | null; p_name?: string | null };
@@ -1685,6 +1721,10 @@ export interface Database {
       };
       save_estimate_dependencies: {
         Args: { p_project_id: number; p_source_kind: string; p_source_id: number; p_predecessors: string[]; p_successors: string[]; p_previous_predecessors?: string[]; p_previous_successors?: string[]; p_milestone?: boolean | null; p_name?: string | null };
+        Returns: undefined;
+      };
+      save_estimate_task_details: {
+        Args: { p_project_id: number; p_source_kind: string; p_source_id: number; p_predecessors: string[]; p_successors: string[]; p_previous_predecessors?: string[]; p_previous_successors?: string[]; p_milestone?: boolean | null; p_name?: string | null; p_weather_sensitive?: boolean | null };
         Returns: undefined;
       };
       outdent_estimate_row: {

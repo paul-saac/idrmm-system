@@ -71,7 +71,10 @@ export function NotificationBell() {
 
   function openNotification(notification: AppNotification) {
     setOpen(false);
-    router.push(notificationLink(basePath, notification));
+    const href = notificationLink(basePath, notification);
+    if (new URL(href, window.location.origin).pathname === window.location.pathname) {
+      window.history.pushState(null, "", href);
+    } else router.push(href);
     // Updating the unread indicator must not delay or prevent opening a record.
     if (!notification.read) void markRead(notification.id).catch(() => {
       // The provider refreshes unread status when the bell opens or regains focus.
@@ -155,6 +158,7 @@ export function NotificationBell() {
             <NotificationList
               items={visible}
               onOpen={openNotification}
+              onPrepare={notification => router.prefetch(notificationLink(basePath, notification))}
               onDismiss={dismiss}
               onMarkRead={(id) => void markRead(id)}
               onMarkUnread={(id) => void markUnread(id)}

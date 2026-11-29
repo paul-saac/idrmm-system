@@ -27,6 +27,15 @@ export function patchGanttScroll(source) {
     if (patched.split(barRoot).length !== 2) throw new Error("Gantt row identity patch no longer matches TaskItem.");
     patched = patched.replace(barRoot, identifiedBarRoot);
   }
+  // Keep labels outside from their first render, independent of width/layout
+  // measurement. Resizing or dragging still uses the library's own x2 geometry.
+  const insideLabel = '    if (isTextInside) {\n      return task.x1 + width * 0.5;\n    }';
+  const outsideLabel = '    // IDRMM: task names always follow the schedule bar.';
+  if (!patched.includes(outsideLabel)) {
+    if (patched.split(insideLabel).length !== 2) throw new Error("Gantt outside-label patch no longer matches TaskItem.");
+    patched = patched.replace(insideLabel, outsideLabel);
+    patched = patched.replace(/className: isTextInside \? style.barLabel :\s*style.barLabelOutside,/, 'className: style.barLabelOutside,');
+  }
   // Expose the library's own connector geometry once so multi-bar drag previews
   // can redraw either endpoint without layout reads or React renders per frame.
   const arrowRoot = '    className: "arrow"';
@@ -115,6 +124,33 @@ export function patchGanttScroll(source) {
   ]) {
     if (patched.includes(replacement)) continue;
     if (patched.split(original).length !== 2) throw new Error("Gantt non-working calendar layer patch no longer matches its SVG surface.");
+    patched = patched.replace(original, replacement);
+  }
+  // A selected baseline may extend beyond the working schedule. Widen the
+  // display axis without ghost tasks, extra rows, or changing live task dates.
+  for (const [original, replacement] of [
+    ["var ganttDateRange = function ganttDateRange(tasks, viewMode, preStepsCount) {",
+      "var ganttDateRange = function ganttDateRange(tasks, viewMode, preStepsCount, displayRangeStart, displayRangeEnd) {"],
+    ["  var newEndDate = tasks[0].start;",
+      `  var newEndDate = tasks[0].start;
+  // IDRMM: display-only bounds for baseline comparison bars.
+  if (typeof displayRangeStart === "number" && isFinite(displayRangeStart)) newStartDate = new Date(Math.min(newStartDate.getTime(), displayRangeStart));
+  if (typeof displayRangeEnd === "number" && isFinite(displayRangeEnd)) newEndDate = new Date(Math.max(newEndDate.getTime(), displayRangeEnd));`],
+    ["ganttDateRange(tasks, viewMode, preStepsCount)", "ganttDateRange(tasks, viewMode, preStepsCount, _ref.displayRangeStart, _ref.displayRangeEnd)"],
+    ["ganttDateRange(filteredTasks, viewMode, preStepsCount)", "ganttDateRange(filteredTasks, viewMode, preStepsCount, _ref.displayRangeStart, _ref.displayRangeEnd)"],
+    ["}, [tasks, viewMode, preStepsCount, rowHeight,", "}, [tasks, viewMode, preStepsCount, _ref.displayRangeStart, _ref.displayRangeEnd, rowHeight,"],
+  ]) {
+    if (patched.includes(replacement)) continue;
+    if (patched.split(original).length !== 2) throw new Error("Gantt baseline display range patch no longer matches its geometry.");
+    patched = patched.replace(original, replacement);
+  }
+  // Baseline comparison bars must paint above grid ticks and today shading.
+  for (const [original, replacement] of [
+    ["    rtl: rtl\n  };\n  var calendarProps = {", "    rtl: rtl,\n    renderBaselineBars: _ref.renderBaselineBars\n  };\n  var calendarProps = {"],
+    ["  }, today));", "  }, today), _ref.renderBaselineBars && _ref.renderBaselineBars({ dates: dates, columnWidth: columnWidth, height: y, header: false, viewMode: _ref.viewMode }));"],
+  ]) {
+    if (patched.includes(replacement)) continue;
+    if (patched.split(original).length !== 2) throw new Error("Gantt baseline foreground patch no longer matches its SVG surface.");
     patched = patched.replace(original, replacement);
   }
   return patched;

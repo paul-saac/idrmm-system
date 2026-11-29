@@ -148,3 +148,17 @@ test('multiple dependencies patch immediately and wait for every server-confirme
  assert.equal(unconfirmedScheduleModalEdits(next,pending).length,0);
  assert.equal(next[3].tasks[0].laborEstimate,500);
 });
+
+test('weather sensitivity previews immediately, preserves unrelated fields and waits for server confirmation', () => {
+  const base=fixture();const edit=scheduleModalEdit('task',11,form({weatherSensitiveField:'1',weatherSensitive:'on'}));
+  const updated=applyScheduleModalEdits(base,[edit]);assert.equal(updated[3].tasks[0].weatherSensitive,true);
+  assert.equal(updated[3].tasks[0].laborEstimate,500);assert.equal(base[3].tasks[0].weatherSensitive,undefined);
+  const pending=[{token:1,edit,pending:false}];assert.equal(unconfirmedScheduleModalEdits(base,pending).length,1);
+  assert.equal(unconfirmedScheduleModalEdits(updated,pending).length,0);
+  const standalone=applyScheduleModalEdits(base,[scheduleModalEdit('category',1,form({weatherSensitiveField:'1',weatherSensitive:'on',milestoneField:'1'}))]);
+  assert.equal(standalone[0].weatherSensitive,true);
+  const milestone=applyScheduleModalEdits(updated,[scheduleModalEdit('task',11,form({weatherSensitiveField:'1',weatherSensitive:'on',isMilestone:'on'}))]);
+  assert.equal(milestone[3].tasks[0].weatherSensitive,false);
+  const unchecked=applyScheduleModalEdits(updated,[scheduleModalEdit('task',11,form({weatherSensitiveField:'1'}))]);
+  assert.equal(unchecked[3].tasks[0].weatherSensitive,false);
+});

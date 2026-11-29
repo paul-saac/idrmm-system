@@ -16,6 +16,31 @@ const { createGanttPreviewHistory } = load('./gantt-preview-history.ts');
 const { createScheduleMoveQueue } = load('./schedule-move-queue.ts');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('workspace reload ignores old server availability without erasing checkpoints or a new edit', async () => {
+  const source=readFileSync(new URL('./gantt-chart-view.tsx',import.meta.url),'utf8');
+  const ast=ts.createSourceFile('gantt.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  let initialize;
+  function visit(node) {
+    if(ts.isCallExpression(node)&&node.expression.getText(ast)==='useEffect'
+      &&node.arguments[0]?.getText(ast).includes('resetGanttHistory(projectId)')) initialize=node.arguments[0].getText(ast);
+    ts.forEachChild(node,visit);
+  }
+  visit(ast); assert.ok(initialize);
+  for(const version of [0,1]) {
+    const preview=createGanttPreviewHistory([]),calls=[];
+    if(version) preview.edit(['new task']);
+    const globals={exports:{},canEdit:true,projectId:7,operationQueue:createGanttOperationQueue(),gestureVersion:{current:version},
+      categoriesRef:{current:[]},previewHistory:preview,
+      resetGanttHistory:async()=>({canUndo:true,canRedo:true}),
+      setHistoryAvailability:value=>calls.push(value),setHistoryReady:value=>assert.equal(value,true),setHistoryError:assert.fail,
+    };
+    vm.runInNewContext(ts.transpileModule(`(${initialize})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,globals);
+    await tick();
+    if(version===0) { assert.equal(calls.length,1);assert.equal(calls[0].canUndo,false);assert.equal(calls[0].canRedo,false); }
+    else { assert.equal(calls.length,0);assert.equal(preview.canUndo,true); }
+  }
+});
+
 test('100 rapid mixed changes followed by 100 Undo and Redo clicks retain exact gesture order', async () => {
   const queue = createGanttOperationQueue(), history = [0], calls = [];
   let value = 0, cursor = 0, active = 0, maxActive = 0;
@@ -74,7 +99,7 @@ test('the actual Gantt handlers accept repeated Undo/Redo clicks while saves are
   const queue=createGanttOperationQueue(), history=[0];let cursor=0,busy=false,active=0,maxActive=0,error=null;
   const previewHistory=createGanttPreviewHistory([]);
   const globals={ exports:{},previewHistory,historyPreview:null,historyPreviewRef:{current:null},gestureVersion:{current:0},canEdit:true,savingSharedCost:false,savingHierarchy:false,historyReady:false,effectiveCanUndo:true,effectiveCanRedo:true,
-    operationQueue:queue,historyQueued:{current:0},groupDragCleanup:{current:null},categoriesRef:{current:[]},
+    savedBaseline:null,baselineView:false,baselinesOpen:false,operationQueue:queue,historyQueued:{current:0},groupDragCleanup:{current:null},categoriesRef:{current:[]},
     setHistoryPreview(){},setEditingCategoryId(){},setEditingTaskId(){},refreshAfterSaves(){},setIsUndoRedoPending:value=>busy=value,setHistoryError:value=>error=value,markHistoryEdit(){},
     setHistoryAvailability(){},setRowMoves(){},setModalEdits(){},setOptimisticDeletions(){},setUndoRedoOverride(){},
     clearHistoryOverrides(){},setPendingNewPhases(){},setPendingNewTasks(){},router:{refresh(){}},
@@ -87,6 +112,11 @@ test('the actual Gantt handlers accept repeated Undo/Redo clicks while saves are
   assert.equal(globals.historyQueued.current,100);assert.equal(busy,true);
   await Promise.all([...edits,...undos]);assert.equal(cursor,0);assert.equal(maxActive,1);assert.equal(busy,false);assert.equal(error,null);
   await Promise.all(Array.from({length:100},()=>handleRedo()));assert.equal(cursor,100);assert.equal(busy,false);
+  // Baseline viewing does not consume or append a schedule-history gesture.
+  globals.savedBaseline={id:9};
+  await handleUndo();await handleRedo();
+  assert.equal(cursor,100);assert.equal(globals.historyQueued.current,0);assert.equal(previewHistory.canUndo,true);
+  globals.savedBaseline=null;
   globals.undoGanttAction=async()=>{throw Error('Offline');};await handleUndo();
   assert.equal(busy,false);assert.match(error,/reach the server/);assert.equal(globals.historyQueued.current,0);
 });
@@ -99,7 +129,7 @@ test('renaming a just-created task reserves its gesture order before the server 
     const queue=createGanttOperationQueue(),events=[];let finish;
     const gate=new Promise(resolve=>finish=resolve);
     const created=queue.run(async()=>{await gate;events.push('create');return 9;});
-    const globals={exports:{},FormData,queueEdit:run=>queue.run(run),pendingNameCreations:{current:new Map([[`${kind}:-1`,created]])},inlineNameDrafts:{current:new Map()},
+    const globals={exports:{},canEdit:true,FormData,queueEdit:run=>queue.run(run),pendingNameCreations:{current:new Map([[`${kind}:-1`,created]])},inlineNameDrafts:{current:new Map()},
       setEditingTaskId(){},setEditingCategoryId(){},setScheduleError(){},setNameOverride(){},setCategoryNameOverride(){},clearNameOverride(){},clearCategoryNameOverride(){},router:{refresh(){}},refreshAfterSaves(){},projectId:7,
       renameTask:async(id,project,value)=>{assert.equal(id,9);assert.equal(value,'Typed immediately');events.push('rename');return {success:true};},
       updateCategory:async(id,project,prev,form)=>{assert.equal(id,9);assert.equal(form.get('categoryName'),'Typed immediately');events.push('rename');return {success:true};},
@@ -109,6 +139,31 @@ test('renaming a just-created task reserves its gesture order before the server 
     const next=queue.run(async()=>events.push('other edit'));
     assert.equal(queue.pending,3);finish();await Promise.all([rename,next]);
     assert.deepEqual(events,['create','rename','other edit']);
+  }
+});
+
+test('the chart lock blocks schedule mutations without granting edit permission when unlocked', async () => {
+  const source=readFileSync(new URL('./gantt-chart-view.tsx',import.meta.url),'utf8');
+  const ast=ts.createSourceFile('gantt.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const names=['persistBarGroup','handleTaskPriorityEdit','handleCategoryPriorityEdit','handleTaskRename','handleCategoryRename','handleUndo','handleRedo','handleBarDoubleClick','handleBarSelectionMouseDown'];
+  const functions=new Map();let permission;
+  function visit(node) {
+    if(ts.isFunctionDeclaration(node)&&names.includes(node.name?.text)) functions.set(node.name.text,node.getText(ast));
+    if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='canEdit') permission=node.initializer.getText(ast);
+    ts.forEachChild(node,visit);
+  }
+  visit(ast);
+  for(const locked of [true,false]) for(const allowed of [true,false]) {
+    assert.equal(vm.runInNewContext(permission,{canRecordProgress:allowed,basePath:'/admin',ganttLocked:locked}),allowed&&!locked);
+  }
+  assert.equal(vm.runInNewContext(permission,{canRecordProgress:true,basePath:'/foreman',ganttLocked:false}),false);
+  for(const name of names) {
+    assert.ok(functions.has(name),name);
+    const globals={exports:{},canEdit:false,setEditingTaskId(){},setEditingCategoryId(){},cancelBarClick(){}};
+    vm.runInNewContext(ts.transpileModule(functions.get(name)+`\nexports.run=${name};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,globals);
+    // No server action, preview mutation, or other edit dependency is supplied:
+    // locked handlers must return before touching any of them.
+    await globals.exports.run();
   }
 });
 

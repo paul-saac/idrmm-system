@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Flag, Mail, MoreHorizontal, Package, Trash2, TrendingUp, Wrench } from "lucide-react";
+import { ChartGantt, Check, Flag, Mail, MoreHorizontal, Package, Trash2, TrendingUp, Wrench } from "lucide-react";
 import type { AppNotification } from "@/lib/notifications/actions";
 import { initials } from "@/lib/initials";
 import { avatarColor } from "@/components/ui/list-table";
@@ -35,6 +35,7 @@ type TextSize = keyof typeof TEXT;
 function NotificationCard({
   notification,
   onOpen,
+  onPrepare,
   onDismiss,
   onMarkRead,
   onMarkUnread,
@@ -42,6 +43,7 @@ function NotificationCard({
 }: {
   notification: AppNotification;
   onOpen: (notification: AppNotification) => void;
+  onPrepare?: (notification: AppNotification) => void;
   onDismiss: (notification: AppNotification) => void;
   onMarkRead: (id: number) => void;
   onMarkUnread: (id: number) => void;
@@ -55,7 +57,8 @@ function NotificationCard({
   const incident = notification.kind === "safety_incident" || notification.kind === "incident_closed";
   const closedIncident = notification.kind === "incident_closed";
   const stock = notification.kind === "material_out_of_stock";
-  const Icon = incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
+  const baseline = notification.kind === "baseline_saved";
+  const Icon = baseline ? ChartGantt : incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -70,6 +73,8 @@ function NotificationCard({
     <li
       role="button"
       tabIndex={0}
+      onMouseEnter={() => onPrepare?.(notification)}
+      onFocus={() => onPrepare?.(notification)}
       onClick={() => onOpen(notification)}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -93,12 +98,12 @@ function NotificationCard({
         </span>
         <div className="min-w-0 flex-1">
           <p className={`${text.title} text-zinc-900`}>
-            {!stock && (!incident || closedIncident) && <><span className="font-semibold">{notification.actorName ?? "Someone"}</span>{" "}</>}
-            {stock ? "Material out of stock: " : closedIncident ? "closed an incident: " : incident ? "Reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
+            <span className="font-semibold">{notification.actorName?.trim() || "Project member"}</span>{" "}
+            {baseline ? "set a schedule baseline: " : stock ? "recorded material usage ? out of stock: " : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
             <span className="font-semibold">{notification.itemName}</span>
           </p>
           <p className={`mt-0.5 ${text.detail} text-zinc-500`}>
-            {notification.projectName} · {stock ? "out of stock on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
+            {notification.projectName} · {baseline ? "baseline saved on" : stock ? "out of stock on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
           </p>
           <p className={`mt-1 ${text.time} text-zinc-400`}>
             {notificationTime(notification.createdAt)}
@@ -165,6 +170,7 @@ function NotificationCard({
 export function NotificationList({
   items,
   onOpen,
+  onPrepare,
   onDismiss,
   onMarkRead,
   onMarkUnread,
@@ -174,6 +180,7 @@ export function NotificationList({
 }: {
   items: AppNotification[];
   onOpen: (notification: AppNotification) => void;
+  onPrepare?: (notification: AppNotification) => void;
   onDismiss: (notification: AppNotification) => void;
   onMarkRead: (id: number) => void;
   onMarkUnread: (id: number) => void;
@@ -193,6 +200,7 @@ export function NotificationList({
           key={notification.id}
           notification={notification}
           onOpen={onOpen}
+          onPrepare={onPrepare}
           onDismiss={onDismiss}
           onMarkRead={onMarkRead}
           onMarkUnread={onMarkUnread}

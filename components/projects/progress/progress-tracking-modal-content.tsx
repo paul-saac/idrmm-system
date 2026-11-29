@@ -1,4 +1,5 @@
 "use client";
+import { materialUsageLimit, validateMaterialUsage } from "@/lib/materials/usage-stock";
 
 import { incidentStatus } from "@/lib/incidents/model";
 
@@ -10,7 +11,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  CalendarDays,
   Check,
   ChevronDown,
   ClipboardCheck,
@@ -36,9 +36,8 @@ import type { IncidentContext } from "@/lib/incidents/model";
 import { incidentReportedDate } from "@/lib/incidents/report";
 import { incidentTitle, type Incident } from "@/lib/incidents/model";
 import { listTaskIncidents, listTodayIncidents } from "@/lib/incidents/actions";
-import { loadMaterialPurchases } from "@/lib/materials/purchase-actions";
+import { loadMaterialUsageStocks } from "@/lib/materials/purchase-actions";
 import {
-  computeMaterialStocks,
   type MaterialStockItem,
 } from "@/lib/materials/purchases-model";
 import type { LatestOverride, TaskProgressToday } from "@/lib/task-progress/data";
@@ -46,6 +45,8 @@ import { remainingQuantity, exceedsQuantity } from "@/lib/progress-logs/quantity
 import type { OverrideLog } from "@/lib/progress-logs/types";
 import { dayEntry, latestDailyLogs } from "@/lib/progress-logs/optimistic";
 import { progressLogDraftKey } from "@/lib/progress-logs/draft";
+import { workDateError, taskLogDayLabel } from "@/lib/progress-logs/work-date";
+import { DatePicker } from "@/components/ui/date-picker";
 import { laborEntryCost } from "@/lib/task-progress/labor";
 import { downloadDailyLogPdf } from "@/lib/progress-logs/daily-log-pdf";
 import type { Worker } from "@/lib/workers/data";
@@ -173,6 +174,8 @@ function AmountInput({
   prefix,
   unit,
   compact = false,
+  disabled = false,
+  invalid = false,
 }: {
   id: string;
   value: string;
@@ -181,14 +184,18 @@ function AmountInput({
   unit?: string | null;
   /** A table cell's size — the same as Who worked today's hours box. */
   compact?: boolean;
+  disabled?: boolean;
+  invalid?: boolean;
 }) {
   return (
-    <div className={`flex items-center rounded-md border border-zinc-200 bg-white transition focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-200`}>
+    <div className={`flex items-center rounded-md border border-zinc-200 ${disabled ? "bg-zinc-100" : "bg-white"} transition focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-200`}>
       {prefix && <span className="shrink-0 pl-3 text-sm text-zinc-400">{prefix}</span>}
       <input
         id={id}
         type="text"
         inputMode="decimal"
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
         autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -276,7 +283,7 @@ function LaborToday({
         {rows.map(({ worker, helper }) => {
           const worked = parseHours(hours[worker.id] ?? "");
           const fixed = worker.employmentType === "subcontractor";
-          return <li key={worker.id} className={LABOR_COLUMNS}>
+          return <li key={worker.id} data-progress-resource="labor" className={LABOR_COLUMNS}>
             <div className="col-span-2 flex min-w-0 flex-col sm:col-span-1">
               <span className={RESOURCE_LABEL}>Worker</span>
               <div className={`${RESOURCE_READONLY} gap-2`}>
@@ -571,13 +578,15 @@ type BreakdownSection = {
 /** Expandable breakdown inside the Planned and Actual summary containers. */
 function StandingBreakdownDetails({
   sections,
+  tone,
 }: {
   sections: BreakdownSection[];
+  tone: "planned" | "actual";
 }) {
   return (
-    <div className="flex flex-col gap-3 text-xs">
+    <div className={`-mx-6 flex flex-col divide-y text-xs ${tone === "planned" ? "divide-sky-200/80" : "divide-orange-200/80"}`}>
       {sections.map((section) => (
-        <div key={section.title} className="flex flex-col gap-1">
+        <div key={section.title} className="flex flex-col gap-1 px-6 py-3 first:pt-0 last:pb-0">
           <p className="font-medium text-zinc-700">{section.title}</p>
           <div className="py-0.5">
             {section.rows.length === 0 ? (
@@ -638,6 +647,9 @@ function OverrideHistory({
   loggedDates,
   unit,
   estimatedQuantity,
+  plannedStartDate,
+  workingDays,
+  holidays,
   highlightLatest,
   highlightEntryDate,
   showProgress = true,
@@ -656,6 +668,9 @@ function OverrideHistory({
   loggedDates: readonly string[];
   unit: string | null;
   estimatedQuantity: number;
+  plannedStartDate: string | null;
+  workingDays: readonly number[];
+  holidays: readonly string[];
   progressColor: string;
   highlightLatest: boolean;
   highlightEntryDate?: string;
@@ -798,16 +813,16 @@ function OverrideHistory({
 
                 {/* The card opens the full record in a centered modal. */}
                 <div
-                  className={`mt-2 overflow-hidden rounded-md border bg-white ${
-                    editingLogId === log.id ? "border-dashed border-zinc-900" : highlighted ? "border-zinc-900" : "border-zinc-200"
+                  className={`mt-2 overflow-hidden rounded-md border ${
+                    editingLogId === log.id ? "border-dashed border-zinc-900 bg-white" : highlighted ? "border-amber-400 bg-amber-50" : "border-zinc-200 bg-white"
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => setSelectedDate(log.entryDate)}
-                    className="block w-full cursor-pointer p-4 text-left transition hover:bg-zinc-50"
+                    className={`block w-full cursor-pointer text-left transition ${highlighted && editingLogId !== log.id ? "hover:bg-amber-100/60" : "hover:bg-zinc-50"}`}
                   >
-                    <span className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+                    <span className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 p-4 text-xs">
                       <span className="contents">
                         <span className="text-zinc-500">Completed</span>
                         <span className="text-right font-medium text-zinc-900 tabular-nums">{formatQuantity(log.quantityCompleted)}{unit ? ` ${unit}` : ""}</span>
@@ -819,17 +834,13 @@ function OverrideHistory({
                         </span>
                       ))}
                     </span>
-                    {showProgress && <>
-                    <span className="mt-3 flex items-center gap-3 border-t border-zinc-100 pt-3">
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2 text-xs">
-                          <span className="text-zinc-500">Task progress</span>
-                          <span className="font-medium text-zinc-900 tabular-nums">{logPercent === null ? "No planned quantity" : `${formatQuantity(logPercent)}%`}</span>
-                        </span>
-
-                      </span>
+                    <span className={`grid border-t border-zinc-200 bg-zinc-50 text-xs ${showProgress ? "grid-cols-2" : "grid-cols-1"}`}>
+                      <span className="flex min-w-0 items-center px-4 py-3 text-zinc-500">{taskLogDayLabel(incidentContext?.name ?? "Task", plannedStartDate, log.entryDate, workingDays, holidays)}</span>
+                      {showProgress && <span className="flex min-w-0 items-center justify-between gap-2 border-l border-zinc-200 px-4 py-3 text-xs">
+                        <span className="text-zinc-500"> Task progress</span>
+                        <span className="font-medium text-zinc-900 tabular-nums">{logPercent === null ? "No planned quantity" : `${formatQuantity(logPercent)}%`}</span>
+                      </span>}
                     </span>
-                    </>}
                   </button>
                 </div>
               </div>
@@ -849,6 +860,7 @@ function OverrideHistory({
       <SavedProgressLogModal
         key={selectedDate ?? "none"}
         log={selectedLog}
+        workDayTitle={selectedLog ? taskLogDayLabel(incidentContext?.name ?? "Task", plannedStartDate, selectedLog.entryDate, workingDays, holidays) : undefined}
         versions={selectedVersions}
         unit={unit}
         projectId={projectId}
@@ -888,6 +900,7 @@ function LogEditHistoryMenu({versions, selectedId, onSelect}: {
 function SavedProgressLogModal({
   log,
   versions,
+  workDayTitle,
   unit,
   projectId,
   projectName,
@@ -897,6 +910,7 @@ function SavedProgressLogModal({
 }: {
   log: OverrideLog | null;
   versions: OverrideLog[];
+  workDayTitle?: string;
   unit: string | null;
   projectId?: number;
   projectName: string;
@@ -912,6 +926,7 @@ function SavedProgressLogModal({
   const displayedLog = versions.find(version=>version.id===selectedVersionId) ?? log;
   const original = versions[versions.length-1] ?? log;
   const edited = versions.length > 1;
+  const remarks = [...new Set([displayedLog?.remarks?.trim(), displayedLog?.lateEntryReason?.trim()].filter(Boolean))].join("\n\n");
 
   const entryDate = log?.entryDate;
   const contextKind = incidentContext?.kind;
@@ -948,6 +963,7 @@ function SavedProgressLogModal({
         workItemName: incidentContext?.name ?? "Progress item",
         unit,
         log: displayedLog,
+        recordedAt: original?.createdAt,
         incidents,
       });
     } catch (cause) {
@@ -963,10 +979,10 @@ function SavedProgressLogModal({
       <Modal
         open={log !== null}
         onClose={onClose}
-        title={log ? `${formatDay(log.entryDate)}${edited ? " (Edited)" : ""}` : "Log history"}
+        title={log ? `${workDayTitle ?? incidentContext?.name ?? "Task"}${edited ? " (Edited)" : ""}` : "Log history"}
         description={
           log
-            ? `Logged by ${original?.savedByName ?? "Unknown account"}`
+            ? `${formatDateTime(original?.createdAt ?? log.createdAt)} Logged by ${original?.savedByName ?? "Unknown account"}`
             : undefined
         }
         icon={<HistoryIcon className="size-5" />}
@@ -1001,7 +1017,7 @@ function SavedProgressLogModal({
             <OverrideLogDetails log={displayedLog} />
             <section className="overflow-hidden rounded border border-zinc-200">
               <h4 className="bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">Remarks / Site observations</h4>
-              <p className={`whitespace-pre-wrap break-words px-3 py-3 text-xs ${displayedLog.remarks ? "text-zinc-700" : "text-zinc-400"}`}>{displayedLog.remarks || "No remarks recorded."}</p>
+              <p className={`whitespace-pre-wrap break-words px-3 py-3 text-xs ${remarks ? "text-zinc-700" : "text-zinc-400"}`}>{remarks || "No remarks recorded."}</p>
             </section>
             <section className="overflow-hidden rounded border border-zinc-200">
               <h4 className="bg-zinc-100 px-3 py-2 text-xs font-semibold text-zinc-800">Attachments</h4>
@@ -1112,6 +1128,8 @@ export function ProgressTrackingModalContent({
   materialStocks,
   onSave,
   editingLog = null,
+  selectedWorkDate,
+  onWorkDateChange,
   onEditHistory,
   initialSummaryCollapsed,
   onSummaryCollapsedChange,
@@ -1162,10 +1180,14 @@ export function ProgressTrackingModalContent({
   saving?: boolean;
   savingDate?: string;
   editingLog?: OverrideLog | null;
+  selectedWorkDate?: string;
+  onWorkDateChange?: (date: string) => void;
   onEditHistory?: (log: OverrideLog | null) => void;
   initialSummaryCollapsed?: boolean;
   onSummaryCollapsedChange?: (collapsed: boolean) => void;
   onSave: (input: {
+    workDate?: string;
+    lateEntryReason?: string;
     remarks?: string;
     photos?: ProgressPhoto[];
     photoFiles?: File[];
@@ -1187,7 +1209,10 @@ export function ProgressTrackingModalContent({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const savedToday = editingLog ? dayEntry(editingLog) : progressToday.today;
+  const today = new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Manila"});
+  const workDate = editingLog?.entryDate ?? selectedWorkDate ?? today;
+  const savedToday = editingLog ? dayEntry(editingLog) : workDate === today ? progressToday.today : null;
+  const [pendingWorkDate, setPendingWorkDate] = useState<string | null>(null);
   const [remarks, setRemarks] = useState(() => savedToday?.remarks ?? "");
   const [photos, setPhotos] = useState<ProgressPhoto[]>(() => savedToday?.photos ?? []);
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
@@ -1203,7 +1228,6 @@ export function ProgressTrackingModalContent({
   }
 
   const retainedMaterials = editingLog?.materialsUsed.filter(row=>row.unitCost==null&&!plannedMaterials.some(planned=>planned.key===materialKey(row.name,row.unit))) ?? [];
-  const workDate = editingLog?.entryDate ?? new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Manila"});
   const [reportingIncident, setReportingIncident] = useState(false);
   const [summaryCollapsed, setSummaryCollapsed] = useState(initialSummaryCollapsed ?? !editingLog);
   const [summaryHasToggled, setSummaryHasToggled] = useState(false);
@@ -1234,28 +1258,24 @@ export function ProgressTrackingModalContent({
   const [fetchedStocks, setFetchedStocks] = useState<MaterialStockItem[] | null>(null);
 
   useEffect(() => {
-    if (materialStocks && materialStocks.length > 0) return;
+    if (materialStocks !== undefined && workDate === today) return;
     if (!projectId) return;
     let cancelled = false;
-    loadMaterialPurchases(projectId)
-      .then((purchases) => {
+    loadMaterialUsageStocks(projectId, workDate)
+      .then((stocks) => {
         if (cancelled) return;
-        setFetchedStocks(computeMaterialStocks(purchases, []));
+        setFetchedStocks(stocks);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [materialStocks, projectId]);
+  }, [materialStocks, projectId, workDate, today]);
 
   const effectiveMaterialStocks = useMemo(() => {
-    if (materialStocks && materialStocks.length > 0) return materialStocks;
+    if (materialStocks !== undefined && workDate === today) return materialStocks;
     return fetchedStocks ?? [];
-  }, [materialStocks, fetchedStocks]);
-
-  const assignedMaterialNames = useMemo(() => {
-    return new Set(plannedMaterials.map((m) => m.name.trim().toLowerCase()));
-  }, [plannedMaterials]);
+  }, [materialStocks, fetchedStocks, workDate, today]);
 
   const assignedMaterialKeys = useMemo(() => {
     return new Set(plannedMaterials.map((m) => materialKey(m.name, m.unit)));
@@ -1264,17 +1284,13 @@ export function ProgressTrackingModalContent({
   // Exclude materials already assigned to this task from the unplanned stock picker
   const unassignedStocks = useMemo(() => {
     return effectiveMaterialStocks.filter((stock) => {
-      const name = stock.name.trim().toLowerCase();
-      if (assignedMaterialNames.has(name)) return false;
       const key = materialKey(stock.name, stock.unit);
       if (assignedMaterialKeys.has(key)) return false;
       return true;
     });
-  }, [effectiveMaterialStocks, assignedMaterialNames, assignedMaterialKeys]);
+  }, [effectiveMaterialStocks, assignedMaterialKeys]);
 
-  // An override's Delete — the day it's for while its confirmation is
-  // open; then the window closes, so it reopens from
-  // what's left.
+  // Delete only the selected work date; keep the progress workspace open.
   const [deleteDate, setDeleteDate] = useState<string | null>(null);
   const [deletingOverride, setDeletingOverride] = useState(false);
   const [deleteOverrideError, setDeleteOverrideError] = useState<string | null>(null);
@@ -1288,15 +1304,21 @@ export function ProgressTrackingModalContent({
     if (readOnly || deletingOverride || !deleteDate || !onDeleteOverride) return;
     setDeletingOverride(true);
     setDeleteOverrideError(null);
-    const result = await onDeleteOverride(deleteDate);
-    setDeletingOverride(false);
-    if (result.error) {
-      setDeleteOverrideError(result.error);
-      return;
+    const entryDate = deleteDate;
+    try {
+      const result = await onDeleteOverride(entryDate);
+      if (result.error) {
+        setDeleteOverrideError(result.error);
+        return;
+      }
+      setDeleteDate(null);
+      if (!backgroundSync) router.refresh();
+      if (editingLog?.entryDate === entryDate) onEditHistory?.(null);
+    } catch {
+      setDeleteOverrideError("Could not delete this log. Please try again.");
+    } finally {
+      setDeletingOverride(false);
     }
-    setDeleteDate(null);
-    if (!backgroundSync) router.refresh();
-    onClose();
   }
 
   // The override history is already present when this modal opens.
@@ -1455,12 +1477,12 @@ export function ProgressTrackingModalContent({
   // Only saved labor is restored; new logs start with blank hours and amounts.
   const laborCrew = crew.filter(worker => paidHourly(worker) || worker.employmentType === "subcontractor");
   const [subcontractorAmounts, setSubcontractorAmounts] = useState<Record<number, string>>(() => {
-    const saved = editingLog?.attendance ?? progressToday.todayAttendance;
+    const saved = editingLog?.attendance ?? (workDate === today ? progressToday.todayAttendance : []);
     return Object.fromEntries(saved.flatMap(row => row.workerId != null && row.amount != null ? [[row.workerId, toInput(row.amount)]] : []));
   });
   const [hours, setHours] = useState<Record<number, string>>(() => {
     const initial: Record<number, string> = {};
-    const saved = editingLog ? editingLog.attendance.map(row=>({workerId:row.workerId ?? null,hours:row.hours})) : progressToday.todayAttendance;
+    const saved = editingLog ? editingLog.attendance.map(row=>({workerId:row.workerId ?? null,hours:row.hours})) : workDate === today ? progressToday.todayAttendance : [];
     for (const worker of laborCrew) {
       initial[worker.id] = "";
     }
@@ -1494,7 +1516,7 @@ export function ProgressTrackingModalContent({
   // Labor's priced from hours once anyone's listed; typed otherwise.
   // Preserve a historical lump-sum labor cost until actual worker hours are
   // entered. Merely displaying the assigned crew must not erase saved costs.
-  const savedAttendanceCount = editingLog?.attendance.length ?? progressToday.todayAttendance.length;
+  const savedAttendanceCount = editingLog?.attendance.length ?? (workDate === today ? progressToday.todayAttendance.length : 0);
   const laborFromHours = laborRows.length > 0 && !(savedToday && savedAttendanceCount===0 && savedToday.costs.labor>0 && !hoursWorked.some(row=>(row.hours ?? 0)>0) && !subcontractorsWorked.some(row=>(row.amount ?? 0)>0));
   const laborToday = hoursWorked.reduce(
     (sum, row) => sum + (laborRows.find(({worker}) => worker.id === row.workerId)?.worker.hourlyRate ?? 0) * (row.hours ?? 0),
@@ -2058,7 +2080,35 @@ export function ProgressTrackingModalContent({
     },
   ];
 
+  const stockReady = (materialStocks !== undefined && workDate === today) || fetchedStocks !== null;
+  const originalMaterialUsage = editingLog?.materialsUsed ?? [
+    ...plannedMaterials.map(material => ({ name: material.name, unit: material.unit, quantity: savedToday?.materialUsage[material.key] ?? 0 })),
+    ...(savedToday?.unplannedMaterials ?? []),
+  ];
+  const stockLimit = (name: string, materialUnit: string | null) => materialUsageLimit(effectiveMaterialStocks, name, materialUnit, originalMaterialUsage);
+  const stockHint = (name: string, materialUnit: string | null) => {
+    if (!stockReady) return "Checking project stock...";
+    const stock = effectiveMaterialStocks.find(row => materialKey(row.name, row.unit) === materialKey(name, materialUnit));
+    if (!stock) return "Not recorded in project stock";
+    const balance = Math.max(0, stock?.balance ?? 0);
+    const suffix = materialUnit ? ` ${materialUnit}` : "";
+    return `Stock: ${formatQuantity(balance)}${suffix}`;
+  };
+  const stockError = validateMaterialUsage(effectiveMaterialStocks,
+    [...materialsUsed, ...unplannedMaterials].map(row => ({ ...row, quantity: row.quantity ?? 0 })), originalMaterialUsage);
+  const quantityStockWarning = (name: string, materialUnit: string | null) => {
+    if (!stockReady) return null;
+    const total = [...materialsUsed, ...unplannedMaterials]
+      .filter(row => materialKey(row.name, row.unit) === materialKey(name, materialUnit))
+      .reduce((sum, row) => sum + (row.quantity ?? 0), 0);
+    const limit = stockLimit(name, materialUnit);
+    return Math.round(total * 1000) > Math.round(limit.available * 1000)
+      ? `Only ${formatQuantity(limit.available)}${materialUnit ? ` ${materialUnit}` : ""} available for this log.`
+      : null;
+  };
+
   const draft = {
+      workDate,
       remarks: remarks.trim(),
       photos,
       photoFiles,
@@ -2126,6 +2176,9 @@ export function ProgressTrackingModalContent({
   async function handleSave() {
     if (readOnly || pending || saving || saveInFlight.current || !dirty || emptyToday || draftKey===savedDraftRef.current) return;
     setError(null);
+    const dateError = workDateError(workDate, today);
+    if (dateError) { setError(dateError); return; }
+    if (stockError) { setError(stockReady ? stockError : "Please wait until project stock has loaded."); return; }
     if (quantity === null) {
       setError("Quantity completed must be 0 or more.");
       return;
@@ -2201,7 +2254,7 @@ export function ProgressTrackingModalContent({
     // Finish the historical correction without closing the progress modal.
     // Returning to today's form also avoids reusing the old audit version
     // for a second correction while the saved history refreshes.
-    if (editingLog) onEditHistory?.(null);
+    if (editingLog || workDate < today) onEditHistory?.(null);
   }
 
   let logSectionIndex = 0;
@@ -2211,7 +2264,7 @@ export function ProgressTrackingModalContent({
     // Equipment records use one scrolling column; editing keeps the
     // form and history side by side on wide screens.
     <div data-progress-summary-collapsed={readOnly ? undefined : summaryCollapsed ? "true" : "false"} data-progress-summary-animated={!readOnly && summaryHasToggled ? "true" : undefined} className={[
-      "compact-text relative h-full overflow-y-auto",
+      "progress-log-workspace compact-text relative h-full overflow-y-auto",
       !readOnly && "lg:grid lg:overflow-hidden",
       !readOnly && (summaryCollapsed
         ? "lg:grid-cols-1"
@@ -2229,7 +2282,7 @@ export function ProgressTrackingModalContent({
       )}
       {!readOnly && (
         <ModalHeaderActions>
-          {projectId && incidentContext && <button type="button" onClick={()=>setIncidentsOpen(true)} aria-label="View task incidents" className="mr-2 inline-flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-xs font-medium text-amber-900"><Flag className="size-4 text-amber-700"/>Incidents</button>}
+          {projectId && incidentContext && <button type="button" onClick={()=>setIncidentsOpen(true)} aria-label="Report Incident" className="mr-2 inline-flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-xs font-medium text-amber-900"><Flag className="size-4 text-amber-700"/>Report Incident</button>}
           <button
             type="button"
             aria-expanded={!summaryCollapsed}
@@ -2253,21 +2306,24 @@ export function ProgressTrackingModalContent({
               is the total with today over planned, live. */}
           <section className={`flex flex-col gap-4 px-6 py-5 ${nextLogSectionBg()}`}>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <h3 className="text-base font-semibold text-zinc-900">{editingLog ? `${formatDay(editingLog.entryDate)} log` : "Today's log"}</h3>
-              <span className="flex items-center gap-1.5 text-sm text-zinc-700">
-                <CalendarDays aria-hidden className="size-4 text-zinc-400" />
-                {new Date(`${workDate}T00:00:00`).toLocaleDateString("en-US", {
-                  weekday: "short",
-                  month: "short",
-                  day: "numeric",
-                })}
-              </span>
+              <h3 className="text-base font-semibold text-zinc-900">{editingLog || workDate !== today ? `${formatDay(workDate)} log` : "Today's log"}</h3>
+              <div className="w-36">
+                <label htmlFor="progress-work-date" className="mb-1 block text-xs text-zinc-500">Work date</label>
+                <DatePicker floating calendarAlign={summaryCollapsed ? "end" : "start"} id="progress-work-date" ariaLabel="Work date" value={workDate} min="1980-01-01" max={today}
+                  disabled={pending || saving || !onWorkDateChange}
+                  onChange={date => {
+                    if (date === workDate) return;
+                    const error = workDateError(date, today);
+                    if (error) { setError(error); return; }
+                    if (dirty) setPendingWorkDate(date); else onWorkDateChange?.(date);
+                  }} className="h-9 w-full rounded border border-zinc-200 bg-white px-3 text-sm text-zinc-900" />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
             <Field
               htmlFor="progress-quantity"
-              label={editingLog ? "Quantity completed" : "Quantity completed today"}
+              label={editingLog || workDate !== today ? "Quantity completed" : "Quantity completed today"}
             >
               <AmountInput
                 id="progress-quantity"
@@ -2445,7 +2501,7 @@ export function ProgressTrackingModalContent({
                 if (item.plannedAmount <= 0) return null;
                 const spent = breakdown.equipmentCostSpendToDate[item.key] ?? 0;
                 const overPlan = spent > item.plannedAmount + 0.005;
-                return <li key={item.key} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
+                return <li key={item.key} data-progress-resource="cost" className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
                   <ResourceField label="Description"><ResourceDescription name={item.name} detail={<span className={overPlan ? "font-semibold text-red-600" : ""}>{formatPeso(spent)} / {formatPeso(item.plannedAmount)} planned</span>} /></ResourceField>
                   <ResourceField label="Amount" htmlFor={`progress-equipment-cost-${index}`}><AmountInput id={`progress-equipment-cost-${index}`} value={equipmentCostInputs[item.key] ?? ""}
                     onChange={value => setEquipmentCostInputs(prev => ({ ...prev, [item.key]: value }))} prefix="₱" compact /></ResourceField>
@@ -2453,7 +2509,7 @@ export function ProgressTrackingModalContent({
               })}
             </ul>}
             {unplannedEquipmentRows.length > 0 && <ul className="space-y-4">{unplannedEquipmentRows.map(row =>
-              <li key={row.id} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
+              <li key={row.id} data-progress-resource="cost" className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
                 <ResourceField label="Description"><div className="relative"><SuggestionInput suggestions={equipmentSuggestions.map(item => item.name)} value={row.name}
                   onValueChange={value => renameUnplannedEquipment(row, value)} autoComplete="off" placeholder="Equipment cost description" aria-label="Equipment cost description" className={`${CELL_INPUT} pr-9`} /><button type="button" onClick={() => setUnplannedEquipmentRows(prev => prev.filter(other => other.id !== row.id))}
                   aria-label={`Remove ${row.name || "this equipment cost"}`} title="Remove" className="absolute top-1/2 right-2 -translate-y-1/2 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center p-0 text-zinc-400 transition hover:text-red-600"><X className="block size-4 shrink-0" /></button></div></ResourceField>
@@ -2472,24 +2528,36 @@ export function ProgressTrackingModalContent({
               if (material.plannedQuantity <= 0) return null;
               const used = breakdown.materialUsageToDate[material.key] ?? 0;
               const overPlan = used > material.plannedQuantity + 0.005;
-              return <li key={material.key} className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-stretch gap-3">
-                <ResourceField label="Material"><ResourceDescription name={material.name} detail={<span className={overPlan ? "font-semibold text-red-600" : ""}>
-                  {formatQuantity(used)} / {formatQuantity(material.plannedQuantity)}{material.unit ? ` ${material.unit}` : ""} used
-                </span>} /></ResourceField>
+              return <li key={material.key} data-progress-resource="material" className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-stretch gap-3">
+                <ResourceField label="Material"><ResourceDescription name={material.name} />
+                  <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums">
+                    <span className={overPlan ? "font-semibold text-red-600" : "text-zinc-500"}>{formatQuantity(used)} / {formatQuantity(material.plannedQuantity)}{material.unit ? ` ${material.unit}` : ""} used</span>
+                    <span className={`ml-auto text-right ${stockReady && (effectiveMaterialStocks.find(row => materialKey(row.name, row.unit) === materialKey(material.name, material.unit))?.balance ?? 0) <= 0 ? "text-red-600" : "text-zinc-500"}`}>{stockHint(material.name, material.unit)}</span>
+                  </div>
+                </ResourceField>
                 <ResourceField label="Quantity" htmlFor={`progress-material-${index}`}><AmountInput id={`progress-material-${index}`} value={materialInputs[material.key] ?? ""}
-                  onChange={value => setMaterialInputs(prev => ({ ...prev, [material.key]: value }))} compact /></ResourceField>
+                  onChange={value => setMaterialInputs(prev => ({ ...prev, [material.key]: value }))}
+                  disabled={(!stockReady || !stockLimit(material.name, material.unit).recorded || stockLimit(material.name, material.unit).available <= 0) && !parseAmount(materialInputs[material.key] ?? "")}
+                  invalid={!!quantityStockWarning(material.name, material.unit)} compact />
+                  {quantityStockWarning(material.name, material.unit) && <p role="alert" className="mt-1.5 text-xs text-red-600">{quantityStockWarning(material.name, material.unit)}</p>}
+                </ResourceField>
                 <ResourceField label="Unit"><div className={RESOURCE_READONLY}>{material.unit || "—"}</div></ResourceField>
               </li>;
             })}</ul>}
             {unplannedRows.length > 0 && <ul className="space-y-4">{unplannedRows.map(row =>
-              <li key={row.id} className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-stretch gap-3">
+              <li key={row.id} data-progress-resource="material" className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-stretch gap-3">
                 <ResourceField label="Material"><ResourceDescription name={row.name} action={<button type="button" onClick={() => setUnplannedRows(prev => prev.filter(other => other.id !== row.id))} aria-label={`Remove ${row.name || "this material"}`} title="Remove"
-                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center p-0 text-zinc-400 transition hover:text-red-600"><X className="block size-4 shrink-0" /></button>} /></ResourceField>
+                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center p-0 text-zinc-400 transition hover:text-red-600"><X className="block size-4 shrink-0" /></button>} /><p className={`mt-1.5 text-right text-xs tabular-nums ${stockReady && (effectiveMaterialStocks.find(stock => materialKey(stock.name, stock.unit) === materialKey(row.name, row.unit))?.balance ?? 0) <= 0 ? "text-red-600" : "text-zinc-500"}`}>{stockHint(row.name, row.unit)}</p></ResourceField>
                 <ResourceField label="Quantity" htmlFor={`progress-unplanned-quantity-${row.id}`}><AmountInput id={`progress-unplanned-quantity-${row.id}`} value={row.quantity}
-                  onChange={value => updateUnplanned(row.id, { quantity: value })} compact /></ResourceField>
+                  onChange={value => updateUnplanned(row.id, { quantity: value })}
+                  disabled={(!stockReady || !stockLimit(row.name, row.unit).recorded || stockLimit(row.name, row.unit).available <= 0) && !parseAmount(row.quantity)}
+                  invalid={!!quantityStockWarning(row.name, row.unit)} compact />
+                  {quantityStockWarning(row.name, row.unit) && <p role="alert" className="mt-1.5 text-xs text-red-600">{quantityStockWarning(row.name, row.unit)}</p>}
+                </ResourceField>
                 <ResourceField label="Unit"><div className={RESOURCE_READONLY}>{row.unit}</div></ResourceField>
 
               </li>)}</ul>}
+            {stockError && ![...materialsUsed, ...unplannedMaterials].some(row => quantityStockWarning(row.name, row.unit)) && <p role="alert" className="text-xs text-red-600">{stockReady ? stockError : "Checking project stock..."}</p>}
           </section>
 
           <section className={`flex flex-col gap-4 px-6 py-5 ${nextLogSectionBg()}`}>
@@ -2504,14 +2572,14 @@ export function ProgressTrackingModalContent({
               if (item.plannedAmount <= 0) return null;
               const spent = breakdown.otherCostSpendToDate[item.key] ?? 0;
               const overPlan = spent > item.plannedAmount + 0.005;
-              return <li key={item.key} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
+              return <li key={item.key} data-progress-resource="cost" className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
                 <ResourceField label="Description"><ResourceDescription name={item.name} detail={<span className={overPlan ? "font-semibold text-red-600" : ""}>{formatPeso(spent)} / {formatPeso(item.plannedAmount)} planned</span>} /></ResourceField>
                 <ResourceField label="Amount" htmlFor={`progress-other-cost-${index}`}><AmountInput id={`progress-other-cost-${index}`} value={otherCostInputs[item.key] ?? ""}
                   onChange={value => setOtherCostInputs(prev => ({ ...prev, [item.key]: value }))} prefix="₱" compact /></ResourceField>
               </li>;
             })}</ul>}
             {unplannedOtherRows.length > 0 && <ul className="space-y-4">{unplannedOtherRows.map(row =>
-              <li key={row.id} className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
+              <li key={row.id} data-progress-resource="cost" className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch gap-3">
                 <ResourceField label="Description"><div className="relative"><SuggestionInput suggestions={otherSuggestions.map(item => item.name)} value={row.name}
                   onValueChange={value => renameUnplannedOther(row, value)} autoComplete="off" placeholder="Other cost description" aria-label="Other cost name" className={`${CELL_INPUT} pr-9`} /><button type="button" onClick={() => setUnplannedOtherRows(prev => prev.filter(other => other.id !== row.id))}
                   aria-label={`Remove ${row.name || "this other cost"}`} title="Remove" className="absolute top-1/2 right-2 -translate-y-1/2 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center p-0 text-zinc-400 transition hover:text-red-600"><X className="block size-4 shrink-0" /></button></div></ResourceField>
@@ -2614,7 +2682,7 @@ export function ProgressTrackingModalContent({
               </button>
               {plannedOpen && (
                 <div className="border-t border-sky-200/80 px-6 pt-3 pb-4">
-                  <StandingBreakdownDetails sections={plannedBreakdownSections} />
+                  <StandingBreakdownDetails sections={plannedBreakdownSections} tone="planned" />
                 </div>
               )}
             </section>
@@ -2676,7 +2744,7 @@ export function ProgressTrackingModalContent({
             </button>
             {actualOpen && (
               <div className="border-t border-orange-200/80 px-6 pt-3 pb-4">
-                <StandingBreakdownDetails sections={actualBreakdownSections} />
+                <StandingBreakdownDetails sections={actualBreakdownSections} tone="actual" />
               </div>
             )}
           </section>
@@ -2686,6 +2754,9 @@ export function ProgressTrackingModalContent({
           <OverrideHistory
             key={`${highlightLatest ? "latest" : "date"}:${highlightEntryDate ?? ""}`}
             logs={history}
+            plannedStartDate={plannedStartDate}
+            workingDays={workingDays}
+            holidays={holidays}
             showProgress
             estimatedQuantity={estimatedQuantity}
             progressColor={progressColor}
@@ -2733,7 +2804,7 @@ export function ProgressTrackingModalContent({
           <div className="-mx-6 -my-5">
 
             {incidentsError && <p role="alert" className="px-6 py-5 text-sm text-red-600">{incidentsError}</p>}
-            <div className="max-h-[45dvh] overflow-y-auto"><table className="w-full text-left text-sm"><thead className="bg-zinc-50 text-xs text-zinc-500"><tr>{["Date","Incident Type","Reported Date and Time","Reported By","Status"].map(title=><th key={title} className="px-6 py-3 font-medium">{title}</th>)}</tr></thead><tbody>{incidents.map(incident=><tr key={incident.id} onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="cursor-pointer border-t border-zinc-200 hover:bg-zinc-50"><td className="px-6 py-3 text-zinc-500">{formatDay(incident.occurred_on)}</td><td className="px-6 py-3"><button type="button" onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="text-left">{incidentTitle(incident)}</button></td><td className="whitespace-nowrap px-6 py-3 text-zinc-500">{incidentReportedDate(incident.created_at)}</td><td className="px-6 py-3 text-zinc-600">{incident.reporter_name || "Project member"}</td><td className="px-3 py-2.5"><span className={`rounded px-2 py-0.5 text-xs ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span></td></tr>)}{!incidents.length && !incidentsError && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-zinc-400">No incidents reported for this task.</td></tr>}</tbody></table></div>
+            <div className="max-h-[45dvh] overflow-auto"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-zinc-50 text-xs text-zinc-500"><tr>{["Date","Incident Type","Reported Date and Time","Reported By","Status"].map(title=><th key={title} className="px-6 py-3 font-medium">{title}</th>)}</tr></thead><tbody>{incidents.map(incident=><tr key={incident.id} onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="cursor-pointer border-t border-zinc-200 hover:bg-zinc-50"><td className="px-6 py-3 text-zinc-500">{formatDay(incident.occurred_on)}</td><td className="px-6 py-3"><button type="button" onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="text-left">{incidentTitle(incident)}</button></td><td className="whitespace-nowrap px-6 py-3 text-zinc-500">{incidentReportedDate(incident.created_at)}</td><td className="px-6 py-3 text-zinc-600">{incident.reporter_name || "Project member"}</td><td className="px-3 py-2.5"><span className={`rounded px-2 py-0.5 text-xs ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span></td></tr>)}{!incidents.length && !incidentsError && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-zinc-400">No incidents reported for this task.</td></tr>}</tbody></table></div>
           </div>
           <ModalFooter><button type="button" onClick={()=>{setIncidentsOpen(false);setReportingIncident(true);}} className="rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white">Report Incident</button><button type="button" onClick={()=>setIncidentsOpen(false)} className="rounded border border-zinc-200 px-4 py-2 text-sm">Close</button></ModalFooter>
         </>}
@@ -2782,6 +2853,10 @@ export function ProgressTrackingModalContent({
       )}
 
       {/* Along the window's bottom edge, however long it gets. */}
+      <ConfirmDialog open={pendingWorkDate !== null} title="Change work date?"
+        message="Changing the work date discards the unsaved values in this form. Saved logs are kept."
+        confirmLabel="Change date" onCancel={() => setPendingWorkDate(null)}
+        onConfirm={() => { if (pendingWorkDate) onWorkDateChange?.(pendingWorkDate); setPendingWorkDate(null); }} />
       {!readOnly && <ModalFooter>
         {error ? (
           <p role="alert" className="mr-auto text-sm text-red-600">

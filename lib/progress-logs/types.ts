@@ -20,6 +20,7 @@ export type OverrideLog = {
   /** Their account's role (e.g. "Administrator") — null when unknown. */
   savedByRole: string | null;
   remarks?: string;
+  lateEntryReason?: string;
   photos?: ProgressPhoto[];
   quantityCompleted: number;
   costs: CostAmounts;

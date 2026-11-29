@@ -5,11 +5,12 @@ type Callbacks = {
   onBusy: (busy: boolean) => void;
   onRollback: (positions: SavedPosition[], message: string) => void;
   onIdle: () => void;
+  onConfirmed?: (positions: ScheduleDateChange[]) => void;
 };
 
 /** Keep rapid drags responsive while preserving database write order and rollback. */
 export function createScheduleMoveQueue(
-  save: (changes: ScheduleDateChange[]) => Promise<{ error?: string }>,
+  save: (changes: ScheduleDateChange[]) => Promise<{ error?: string; changes?: ScheduleDateChange[] }>,
   schedule?: <T>(operation: () => Promise<T>) => Promise<T>,
 ) {
   let tail = Promise.resolve();
@@ -29,14 +30,18 @@ export function createScheduleMoveQueue(
       }
       pending++;
       const run = async () => {
-        if (batch !== generation) return;
+        if (batch !== generation) return false;
         try {
           const result = await save(changes);
           if (result.error) throw new Error(result.error);
-          for (const change of changes) confirmed.set(`${change.kind}:${change.id}`, { kind: change.kind, id: change.id, start: change.start, end: change.end });
+          for (const change of result.changes ?? changes) confirmed.set(`${change.kind}:${change.id}`, { kind: change.kind, id: change.id, start: change.start, end: change.end });
+          // Do not paint an older response over a newer queued drag.
+          if (pending === 1 && result.changes) callbacks.onConfirmed?.(result.changes);
+          return true;
         } catch (error) {
           generation++;
           callbacks.onRollback([...confirmed.values()], error instanceof Error ? error.message : "Could not move the selected schedules.");
+          return false;
         }
       };
       const operation = (schedule ? schedule(run) : tail.then(run)).finally(() => {
@@ -44,7 +49,7 @@ export function createScheduleMoveQueue(
         if (pending === 0) { confirmed.clear(); callbacks.onBusy(false); callbacks.onIdle(); }
       });
       // A failed callback must not leave future drag saves stuck behind a rejection.
-      tail = operation.catch(() => {});
+      tail = operation.then(() => {}, () => {});
       return operation;
     },
   };

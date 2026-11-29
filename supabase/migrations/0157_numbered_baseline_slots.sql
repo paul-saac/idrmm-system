@@ -1,0 +1,30 @@
+-- Intent: add eleven named baseline slots, retaining every previous snapshot.
+-- Existing unnumbered snapshots remain available; none are reassigned or deleted.
+begin;
+alter table public.schedule_baselines add column slot integer check(slot between 0 and 10);
+create index on public.schedule_baselines(project_id,slot,id desc);
+
+create function public.save_schedule_baseline(p_project_id bigint,p_name text,p_reason text,p_slot integer,p_expected_id bigint)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare v_latest bigint;v_saved jsonb;v_result jsonb;
+begin
+ if public.app_session_is_active() is not true or public.invitation_setup_complete() is not true
+ or public.project_access_level(p_project_id) is distinct from 'edit' then
+ raise exception 'You cannot save a baseline for this project.' using errcode='42501';end if;
+ if p_slot is null or p_slot not between 0 and 10 then
+ raise exception 'Choose Baseline or Baseline 1 through Baseline 10.' using errcode='22023';end if;
+ perform pg_advisory_xact_lock(hashtextextended('idrmm-baseline-slot:'||p_project_id||':'||p_slot,0));
+ select id into v_latest from public.schedule_baselines where project_id=p_project_id and slot=p_slot order by id desc limit 1;
+ if v_latest is distinct from p_expected_id then
+ raise exception 'This baseline slot changed. Reopen the Baseline menu and review its latest saved version.' using errcode='40001';end if;
+ -- The original capture function performs validation and takes one coherent snapshot.
+ v_saved:=public.save_schedule_baseline(p_project_id,case when p_slot=0 then 'Baseline' else 'Baseline '||p_slot end,p_reason);
+ update public.schedule_baselines set slot=p_slot where id=(v_saved->>'id')::bigint returning to_jsonb(schedule_baselines.*) into v_result;
+ return v_result;
+end $$;
+-- Prevent clients bypassing the eleven-slot workflow with the old three-argument API.
+revoke execute on function public.save_schedule_baseline(bigint,text,text) from authenticated;
+revoke all on function public.save_schedule_baseline(bigint,text,text,integer,bigint) from public,anon;
+grant execute on function public.save_schedule_baseline(bigint,text,text,integer,bigint) to authenticated;
+notify pgrst,'reload schema';
+commit;

@@ -5,8 +5,11 @@ import { ganttBarColors } from "./gantt-bar-colors";
 import { useProgressLogSync } from "./progress-log-sync";
 import type { OverrideLog } from "@/lib/progress-logs/types";
 import { useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { laborEntryCost } from "@/lib/task-progress/labor";
 import { logEditor } from "@/lib/progress-logs/edit-model";
+import { latestDailyLogs } from "@/lib/progress-logs/optimistic";
+import { workDateError } from "@/lib/progress-logs/work-date";
 import { editProgressLog } from "@/lib/progress-logs/edit-actions";
 import { Modal } from "@/components/ui/modal";
 import { usePortal } from "@/components/portal/portal-context";
@@ -82,6 +85,7 @@ export function ProgressTrackingModal({
   const { isAdmin, user } = usePortal();
   const logSync = useProgressLogSync();
   const [selection,setSelection] = useState<{key:string;log:OverrideLog}|null>(null);
+  const [dateSelection, setDateSelection] = useState<{key:string;date:string}|null>(null);
   const [summaryState, setSummaryState] = useState<{key:string;collapsed:boolean}|null>(null);
   const materialPrices = useMemo(() => {
     const byKey = new Map<string, { name: string; unit: string | null; unitCost: number }>();
@@ -152,20 +156,35 @@ export function ProgressTrackingModal({
   });
   const editor = selection?.key === itemKey ? logEditor(selection.log,workers,crew) : null;
   const editingLog = editor?.log ?? null;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+  const workDate = editingLog?.entryDate ?? (dateSelection?.key === itemKey ? dateSelection.date : today);
   const editorTeam = editor ? [...workers.filter(worker=>!editor.workers.some(saved=>saved.id===worker.id)),...editor.workers] : workers;
-  function close() { setSelection(null); setSummaryState(null); onClose(); }
+  function close() { setSelection(null); setDateSelection(null); setSummaryState(null); onClose(); }
 
   return (
     <Modal open={target !== null} onClose={close} size={readOnly ? "medium" : "large"} bare hideCloseButton={!readOnly} title={item?.name ?? "Progress Tracking"}>
       {target && item && (
         <ProgressTrackingModalContent
-          key={`${itemKey}:${target.highlightEntryDate ?? ""}:${historyVersion}:${editingLog?.id ?? "today"}`}
+          key={`${itemKey}:${target.highlightEntryDate ?? ""}:${historyVersion}:${editingLog?.id ?? "new"}:${workDate}`}
           editingLog={editingLog}
+          selectedWorkDate={workDate}
+          onWorkDateChange={!readOnly ? date => {
+            if (workDateError(date, today)) return;
+            const existing = progressToday?.loggedDates.includes(date)
+              ? latestDailyLogs(overrideHistory[itemKey] ?? []).get(date) : undefined;
+            flushSync(() => {
+              setDateSelection({key:itemKey,date});
+              setSelection(existing ? {key:itemKey,log:existing} : null);
+            });
+          } : undefined}
           initialSummaryCollapsed={summaryState?.key === itemKey ? summaryState.collapsed : !editingLog}
           onSummaryCollapsedChange={collapsed=>setSummaryState({key:itemKey,collapsed})}
           onEditHistory={!readOnly ? log=>{
-            setSummaryState({key:itemKey,collapsed:false});
-            setSelection(log ? {key:itemKey,log}:null);
+            flushSync(() => {
+              setSummaryState({key:itemKey,collapsed:false});
+              setDateSelection(log ? {key:itemKey,date:log.entryDate} : null);
+              setSelection(log ? {key:itemKey,log}:null);
+            });
           } : undefined}
           projectId={projectId}
           projectName={projectName}
@@ -223,7 +242,7 @@ export function ProgressTrackingModal({
               retainedMaterials:editingLog.materialsUsed.filter(row=>row.unitCost==null&&!groupPlannedMaterials(item.materialAssignments).some(planned=>planned.key===materialKey(row.name,row.unit))).map(({name,unit})=>({name,unit}))})
               : target.kind === "task" ? recordTaskProgress(target.task.id, projectId, input) : recordCategoryProgress(target.category.id, projectId, input);
             if (!logSync) return finish(await action());
-            const date = editingLog?.entryDate ?? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+            const date = input.workDate ?? workDate;
             const attendance = input.attendance.map(mark => {
               const worker = editorTeam.find(worker=>worker.id===mark.workerId) ?? workerById.get(mark.workerId);
               return { workerId: mark.workerId, name: worker?.fullName ?? "Team member", hours: mark.hours, ...(mark.amount != null ? { amount: mark.amount } : {}), rate: worker?.hourlyRate ?? 0 };
@@ -236,7 +255,7 @@ export function ProgressTrackingModal({
               costs: { material: editingLog?.costs.material ?? 0, labor: attendance.length ? round(attendance.reduce((total, mark) => total + laborEntryCost(mark), 0)) : input.costs.labor,
                 equipment: round(input.costs.equipment + sum(input.equipmentCostsUsed) + sum(input.unplannedEquipmentCosts)),
                 other: round(input.costs.other + sum(input.otherCostsUsed) + sum(input.unplannedOtherCosts)) },
-              remarks: input.remarks, photos: input.photos,
+              remarks: input.remarks, photos: input.photos, lateEntryReason: input.lateEntryReason,
               materialsUsed: [...input.materialsUsed, ...input.unplannedMaterials,...(editingLog?.materialsUsed.filter(row=>row.unitCost==null&&!groupPlannedMaterials(item.materialAssignments).some(planned=>planned.key===materialKey(row.name,row.unit))) ?? [])], attendance,
               equipmentCosts: [...(input.equipmentCostsUsed ?? []), ...(input.unplannedEquipmentCosts ?? []).map(row => ({ ...row, unplanned: true }))],
               otherCosts: [...(input.otherCostsUsed ?? []), ...(input.unplannedOtherCosts ?? []).map(row => ({ ...row, unplanned: true }))],
@@ -247,7 +266,11 @@ export function ProgressTrackingModal({
           onDeleteOverride={isAdmin && !readOnly ? async (entryDate) => {
             const action = () => target.kind === "task" ? deleteTaskProgressEntry(target.task.id, projectId, entryDate) : deleteCategoryProgressEntry(target.category.id, projectId, entryDate);
             if (!logSync) return action();
-            return logSync.run({ kind: target.kind, id: item.id }, entryDate, null, action) ? { success: true } : { error: "This task is still saving. Please wait and try again." };
+            let accepted = false;
+            flushSync(() => {
+              accepted = !!logSync.run({ kind: target.kind, id: item.id }, entryDate, null, action);
+            });
+            return accepted ? { success: true } : { error: "This task is still saving. Please wait and try again." };
           } : undefined}
           onClose={close}
         />

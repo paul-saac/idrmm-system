@@ -8,6 +8,9 @@ export type ProjectRow = {
   id: number;
   name: string;
   location: string | null;
+  locationCityId?: number | null;
+  locationLatitude?: number | null;
+  locationLongitude?: number | null;
   status: ProjectStatus;
   archivedAt: string | null;
   archivedBy: string | null;
@@ -72,6 +75,9 @@ function toProjectRow(
     id: number;
     project_name: string;
     location: string | null;
+    location_city_id?: number | null;
+    location_latitude?: number | null;
+    location_longitude?: number | null;
     status: ProjectStatus;
     archived_at?: string | null;
     archived_by?: string | null;
@@ -94,6 +100,9 @@ function toProjectRow(
     id: row.id,
     name: row.project_name,
     location: row.location,
+    locationCityId: row.location_city_id ?? null,
+    locationLatitude: row.location_latitude ?? null,
+    locationLongitude: row.location_longitude ?? null,
     status: row.status,
     archivedAt: row.archived_at ?? null,
     archivedBy: row.archived_by ?? null,

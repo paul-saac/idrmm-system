@@ -39,8 +39,8 @@ export function ProjectWorkspaceLoading() {
             <span className="h-5 w-44 animate-pulse rounded bg-zinc-800" />
           </div>
 
-          <div className="mt-3.5 grid grid-cols-2 border-y border-zinc-300 bg-zinc-200 lg:grid-cols-4 lg:divide-x lg:divide-zinc-300">
-            {["Overall progress", "Project schedule", "Delay risk", "Forecast completion"].map(
+          <div className="mt-3.5 grid grid-cols-1 divide-y divide-zinc-300 border-y border-zinc-300 bg-zinc-200 sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+            {["Overall progress", "Today's weather", "Project schedule", "Delay risk", "Forecast completion"].map(
               (label) => (
                 <div key={label} className="min-w-0 px-4 py-4 sm:px-6 xl:px-8">
                   <p className="text-xs font-medium tracking-wider text-zinc-500 uppercase">{label}</p>

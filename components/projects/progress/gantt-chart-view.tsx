@@ -3,11 +3,11 @@
 import { ProjectAccessProvider, ProjectWriteButton, ProjectWriteInput, ProjectWriteSelect, useProjectCanEdit } from "@/components/projects/project-access-context";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Gantt, ViewMode, type Task as GanttTask } from "gantt-task-react";
 import "gantt-task-react/dist/index.css";
 import { GanttNonWorkingLayer, type CalendarLayerGeometry } from "./gantt-non-working-layer";
-const CalendarGantt = Gantt as ComponentType<ComponentProps<typeof Gantt> & { renderNonWorkingDays: (geometry: CalendarLayerGeometry) => ReactNode }>;
+const CalendarGantt = Gantt as ComponentType<ComponentProps<typeof Gantt> & { renderNonWorkingDays: (geometry: CalendarLayerGeometry) => ReactNode; renderBaselineBars: (geometry: CalendarLayerGeometry) => ReactNode; displayRangeStart?: number; displayRangeEnd?: number }>;
 import {
   CalendarDays,
   ChartGantt,
@@ -15,8 +15,11 @@ import {
   ChevronRight,
   Diamond,
   GripVertical,
+  LockKeyhole,
+  LockKeyholeOpen,
   Plus,
   Redo2,
+  StickyNote,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -24,8 +27,14 @@ import { AiSparklesIcon } from "@/components/ui/ai-sparkles-icon";
 import { ProjectInsightsPanel } from "./project-insights-panel";
 import type { ProjectInsightDestination } from "@/lib/project-insights/types";
 import { EditIcon } from "@/components/icons/edit-icon";
-import { Modal } from "@/components/ui/modal";
+import { Modal, ModalFooter } from "@/components/ui/modal";
+import { BaselineComparisonView } from "./baseline-comparison-view";
+import { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
+import { baselineRows, latestBaselineSlot, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
+import { GanttBaselineLayer } from "./gantt-baseline-layer";
+import { baselineOverlayExtent, baselineRowKey } from "./gantt-baseline-overlay";
 import { GanttDateInput } from "./gantt-date-input";
+import { GanttColumnMenu } from "./gantt-column-menu";
 import { ViewMenu, type ViewOption } from "@/components/ui/view-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CategoryForm } from "@/components/projects/cost-estimate/category-form";
@@ -58,8 +67,6 @@ import {
   type WeightBreakdownTarget,
 } from "@/components/projects/cost-estimate/weight-breakdown-modal-content";
 import {
-  updateTaskSchedule,
-  updateCategorySchedule,
   updateTaskPriority,
   updateCategoryPriority,
   createCategory,
@@ -81,6 +88,8 @@ import type { CostCategory, CostTask, TaskPriority } from "@/lib/cost-estimate/d
 import { projectScheduleDates } from "@/lib/cost-estimate/schedule-dates";
 import type { ScheduleDateChange } from "@/lib/cost-estimate/schedule-dates";
 import { moveSelectedSchedules } from "@/lib/cost-estimate/schedule-actions";
+import { linkedScheduleChanges, scheduleContext } from "@/lib/cost-estimate/linked-schedules";
+import { calculateCriticalPath } from "@/lib/cost-estimate/critical-path";
 import { barDragDays, selectedBarChanges } from "./gantt-bar-selection";
 import { createDependencyDragPreview } from "./gantt-dependency-preview";
 import { createScheduleMoveQueue } from "./schedule-move-queue";
@@ -363,7 +372,7 @@ function GanttTooltipContent({
       <div className="mt-2 grid grid-cols-[auto_auto] gap-x-3 gap-y-1 text-xs">
         <span>Planned Start:</span><span>{formatDate(task.start)}</span>
         <span>Planned Completion:</span><span>{formatDate(displayEnd)}</span>
-        <span>{forecast?.firstRecordedDate ? "First Recorded Work Date:" : "Forecasted Start:"}</span>
+        <span>{forecast?.firstRecordedDate ? "Actual Start:" : "Forecasted Start:"}</span>
         <span title={forecast ? undefined : assessment.reason}>{forecast?.firstRecordedDate || forecast?.forecastStartDate
           ? formatDate(toDate(forecast.firstRecordedDate ?? forecast.forecastStartDate!)) : "Not available"}</span>
         <span>Forecasted Completion:</span>
@@ -400,9 +409,10 @@ const TIMELINE_VIEW_OPTIONS: readonly TimelineView[] = ["day", "month", "year"];
 
 // The two ways to view the project's schedule — the toolbar's view menu
 // (the shared ViewMenu, the Material record's too).
-const SCHEDULE_VIEWS: ViewOption<"gantt" | "calendar">[] = [
+const SCHEDULE_VIEWS: ViewOption<"gantt" | "calendar" | "baseline">[] = [
   { value: "gantt", label: "Gantt", icon: <ChartGantt className="size-4" /> },
   { value: "calendar", label: "Calendar", icon: <CalendarDays className="size-4" /> },
+  { value: "baseline", label: "Baseline comparison", icon: <ChartGantt className="size-4" /> },
 ];
 
 const VIEW_MODE: Record<TimelineView, ViewMode> = {
@@ -457,10 +467,13 @@ function estimateColumnCount(view: TimelineView, min: Date, max: Date) {
 // state change is just a normal React re-render of our own lightweight
 // table, not something that forces the whole chart to re-init. No
 // guide-line-then-snap-on-release needed — every column resizes live.
+const CPM_COLUMN_IDS = ["earlyStart", "earlyFinish", "lateStart", "lateFinish", "totalFloat", "remainingFloat", "critical"] as const;
 const RESIZABLE_COLUMN_IDS = [
   "text",
   "start",
   "end",
+  "baselineStart",
+  "baselineEnd",
   "duration",
   "priority",
   "weight",
@@ -468,8 +481,19 @@ const RESIZABLE_COLUMN_IDS = [
   "equipment",
   "percentComplete",
   "expected",
+  ...CPM_COLUMN_IDS,
 ] as const;
 type ResizableColumnId = (typeof RESIZABLE_COLUMN_IDS)[number];
+const COLUMN_GROUP: Record<Exclude<ResizableColumnId, "text">, string> = {
+  start: "Schedule", end: "Schedule", duration: "Schedule",
+  priority: "Task details", weight: "Task details",
+  assigned: "Resources", equipment: "Resources",
+  percentComplete: "Progress", expected: "Progress",
+  baselineStart: "Baseline", baselineEnd: "Baseline",
+  earlyStart: "Critical path", earlyFinish: "Critical path",
+  lateStart: "Critical path", lateFinish: "Critical path",
+  totalFloat: "Critical path", remainingFloat: "Critical path", critical: "Critical path",
+};
 
 // Start/end are wider than a plain date label needs — the native
 // <input type="date"> that renders in those columns (see
@@ -480,38 +504,38 @@ type ResizableColumnId = (typeof RESIZABLE_COLUMN_IDS)[number];
 // with the name, not a separate Actions column. assigned is wider than
 // priority/duration since it holds one or more worker names, not a
 // single short word.
-// duration/priority/assigned/percentComplete measured directly (canvas
-// measureText, this app's own real font/cell padding) against their
-// own widest realistic content — Days' own 3-digit values, "Medium"
-// (Priority's widest option), the Assign button's own placeholder text,
-// and the "Percent Complete" header label itself (longer than any
-// value it'll ever hold) — each with a little padding on top, not
-// shaved to the exact pixel, so text never touches the column's own
-// border.
+// Size columns for their values and controls, not the header length.
+// Long headings wrap within that width; users can still resize columns.
 const DEFAULT_COLUMN_WIDTHS: Record<ResizableColumnId, number> = {
   text: 220,
   start: 108,
   end: 108,
+  baselineStart: 96,
+  baselineEnd: 96,
   duration: 46,
   priority: 80,
-  weight: 70,
+  weight: 62,
   assigned: 78,
   equipment: 78,
-  percentComplete: 122,
-  expected: 84,
+  percentComplete: 82,
+  expected: 64,
+  earlyStart: 96, earlyFinish: 96, lateStart: 96, lateFinish: 96, totalFloat: 70, remainingFloat: 76, critical: 56,
 };
 
 const MIN_COLUMN_WIDTH: Record<ResizableColumnId, number> = {
   text: 140,
   start: 84,
   end: 84,
+  baselineStart: 96,
+  baselineEnd: 96,
   duration: 38,
   priority: 68,
   weight: 56,
   assigned: 58,
   equipment: 58,
-  percentComplete: 90,
-  expected: 70,
+  percentComplete: 76,
+  expected: 60,
+  earlyStart: 90, earlyFinish: 90, lateStart: 90, lateFinish: 90, totalFloat: 64, remainingFloat: 64, critical: 50,
 };
 
 // How far the whole task-list panel's own outer-edge handle can curtain
@@ -524,8 +548,10 @@ const MIN_PANEL_WIDTH = 40;
 
 const COLUMN_LABEL: Record<ResizableColumnId, string> = {
   text: "Task",
-  start: "Start",
-  end: "End",
+  start: "Start Date",
+  end: "End Date",
+  baselineStart: "Baseline Start Date",
+  baselineEnd: "Baseline End Date",
   duration: "Days",
   priority: "Priority",
   weight: "Weight",
@@ -533,6 +559,8 @@ const COLUMN_LABEL: Record<ResizableColumnId, string> = {
   equipment: "Assigned Equipment",
   percentComplete: "Percent Complete",
   expected: "Expected",
+  earlyStart: "Earliest Start Date", earlyFinish: "Earliest Finish Date",
+  lateStart: "Latest Start Date", lateFinish: "Latest Finish Date", totalFloat: "Total Float", remainingFloat: "Forecast Remaining Float", critical: "Critical",
 };
 
 const RIGHT_ALIGNED_COLUMNS = new Set<ResizableColumnId>(["duration"]);
@@ -750,8 +778,8 @@ export function GanttChartView({
   workingDays,
   holidays: serverHolidays,
   events: serverEvents,
-  canUndo,
-  canRedo,
+  initialBaselines,
+  onBaselinesChange,
   importHistoryRevision = 0,
   workers,
   workerAssignments,
@@ -801,6 +829,8 @@ export function GanttChartView({
    * mutation already triggers, no separate polling needed. */
   canUndo: boolean;
   canRedo: boolean;
+  initialBaselines: { baselines?: ScheduleBaseline[]; error?: string };
+  onBaselinesChange?: (records: ScheduleBaseline[]) => void;
   importHistoryRevision?: number;
   /** The company Team (the admin's Team page) and each task's current
    * assignments from it — see lib/workers/data.ts. Fetched alongside
@@ -940,8 +970,8 @@ export function GanttChartView({
     categoriesAtSet: CostCategory[]; canUndo: boolean; canRedo: boolean;
   } | null>(null);
   const activeHistoryAvailability = historyAvailability?.categoriesAtSet === categories ? historyAvailability : null;
-  const effectiveCanUndo = activeHistoryAvailability?.canUndo ?? activeUndoRedoOverride?.canUndo ?? canUndo;
-  const effectiveCanRedo = activeHistoryAvailability?.canRedo ?? activeUndoRedoOverride?.canRedo ?? canRedo;
+  const effectiveCanUndo = activeHistoryAvailability?.canUndo ?? activeUndoRedoOverride?.canUndo ?? false;
+  const effectiveCanRedo = activeHistoryAvailability?.canRedo ?? activeUndoRedoOverride?.canRedo ?? false;
   function markHistoryEdit() {
     setHistoryAvailability({ categoriesAtSet: categoriesRef.current, canUndo: true, canRedo: false });
   }
@@ -1159,7 +1189,6 @@ export function GanttChartView({
   // prop changes" pattern), then dropped from the URL below — so a
   // refresh doesn't reopen it, and the same link works again later.
   const searchParams = useSearchParams();
-  const pathname = usePathname();
   const progressParam = searchParams.get("progress");
   const rawProgressDate = searchParams.get("progressDate");
   const progressDate =
@@ -1206,14 +1235,81 @@ export function GanttChartView({
     params.delete("progress");
     params.delete("progressDate");
     const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-  }, [progressParam, pathname, router, searchParams]);
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  }, [progressParam, searchParams]);
   // Gantt chart vs. Calendar view of the same tasks (the toolbar's
   // view menu, SCHEDULE_VIEWS) — see ProjectCalendarView.
-  const [calendarView, setCalendarView] = useState(false);
+  const [scheduleView, setScheduleView] = useState<"gantt" | "calendar" | "baseline">("gantt");
+  const calendarView = scheduleView === "calendar";
+  const [showCriticalPath, setShowCriticalPath] = useState(false);
+  const [hiddenColumns, setHiddenColumns] = useState<readonly ResizableColumnId[]>(CPM_COLUMN_IDS);
+  const [ganttLocked, setGanttLocked] = useState(false);
+  const viewPreferencesKey = `idrmm:gantt-view:${projectId}`;
+  const [loadedViewPreferencesKey, setLoadedViewPreferencesKey] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    let criticalPath = false;
+    let locked = false;
+    let hidden: ResizableColumnId[] = [...CPM_COLUMN_IDS];
+    try {
+      const stored = JSON.parse(window.localStorage.getItem(viewPreferencesKey) ?? "null");
+      if (stored && typeof stored === "object") {
+        criticalPath = stored.showCriticalPath === true;
+        locked = stored.ganttLocked === true;
+        if (Array.isArray(stored.hiddenColumns)) {
+          hidden = RESIZABLE_COLUMN_IDS.filter(id => id !== "text" && (stored.hiddenColumns.includes(id)
+            || ![2, 3].includes(stored.columnSettingsVersion) && (CPM_COLUMN_IDS as readonly string[]).includes(id)
+            || id === "remainingFloat" && stored.columnSettingsVersion !== 3));
+        }
+      }
+    } catch {
+      // Unavailable storage or an invalid saved preference keeps the defaults.
+    }
+    // Restore browser-only preferences before paint without changing SSR output.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setShowCriticalPath(criticalPath);
+    setGanttLocked(locked);
+    setHiddenColumns(hidden);
+    setLoadedViewPreferencesKey(viewPreferencesKey);
+  }, [viewPreferencesKey]);
+  useEffect(() => {
+    // Never overwrite saved settings with the initial render's defaults, or
+    // carry another project's preferences over during workspace navigation.
+    if (loadedViewPreferencesKey !== viewPreferencesKey) return;
+    try {
+      window.localStorage.setItem(viewPreferencesKey, JSON.stringify({ showCriticalPath, hiddenColumns, ganttLocked, columnSettingsVersion: 3 }));
+    } catch {
+      // Chart controls still work when browser storage is unavailable.
+    }
+  }, [viewPreferencesKey, loadedViewPreferencesKey, showCriticalPath, hiddenColumns, ganttLocked]);
+  const baselineView = scheduleView === "baseline";
+  const [viewedBaseline, setViewedBaseline] = useState<ScheduleBaseline | null>(null);
+  const [baselineDetails, setBaselineDetails] = useState<ScheduleBaseline | null>(null);
+  const savedBaseline = scheduleView === "gantt" && viewedBaseline?.project_id === projectId ? viewedBaseline : null;
+  const baselineNotice = searchParams.get("baseline");
+  useEffect(() => {
+    if (!baselineNotice) return;
+    let cancelled = false;
+    const open = (target: ScheduleBaseline | undefined) => {
+      if (cancelled) return;
+      if (target) { setBaselineDetails(target); setViewedBaseline(target); setScheduleView("gantt"); }
+      else setModalSaveError("This baseline is unavailable. It may have been replaced by a newer save.");
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("baseline") !== baselineNotice) return;
+      url.searchParams.delete("baseline");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    };
+    const target = initialBaselines.baselines?.find(baseline => baseline.id === Number(baselineNotice));
+    if (target) open(target);
+    else void listScheduleBaselines(projectId).then(result => open(result.baselines?.find(baseline => baseline.id === Number(baselineNotice))))
+      .catch(() => { if (!cancelled) setModalSaveError("Could not open this baseline. Please try again."); });
+    return () => { cancelled = true; };
+  }, [baselineNotice, initialBaselines, projectId]);
+
+  const [baselinesOpen, setBaselinesOpen] = useState(false);
+  const [baselineControlsElement, setBaselineControlsElement] = useState<HTMLDivElement | null>(null);
   const { isAdmin, basePath } = usePortal();
   const canRecordProgress = useProjectCanEdit();
-  const canEdit = canRecordProgress && basePath !== "/foreman";
+  const canEdit = canRecordProgress && basePath !== "/foreman" && !ganttLocked;
   // The Calendar view's Add event / event chip — a new event on a day,
   // or an existing one to edit. See ProjectEventModalContent.
   const [eventModal, setEventModal] = useState<
@@ -1416,11 +1512,13 @@ export function GanttChartView({
   useEffect(() => {
     if (!canEdit) return;
     let cancelled = false;
-    operationQueue.run(() => resetGanttHistory(projectId)).then(state => {
+    operationQueue.run(() => resetGanttHistory(projectId)).then(() => {
       if (!cancelled) {
         if (gestureVersion.current === 0) {
           previewHistory.invalidate();
-          setHistoryAvailability({ categoriesAtSet: categoriesRef.current, ...state });
+          // Saved checkpoints survive reload, but toolbar availability starts
+          // fresh for this visit. Only new edits enable its Undo/Redo controls.
+          setHistoryAvailability({ categoriesAtSet: categoriesRef.current, canUndo: false, canRedo: false });
         }
         setHistoryReady(true);
       }
@@ -1433,13 +1531,13 @@ export function GanttChartView({
   }, []);
 
   function handleUndo() {
-    if (!canEdit || savingSharedCost || savingHierarchy) return;
+    if (!canEdit || savedBaseline || baselineView || baselinesOpen || savingSharedCost || savingHierarchy) return;
     if ((!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo))) return;
     return handleHistory("undo");
   }
 
   function handleRedo() {
-    if (!canEdit || savingSharedCost || savingHierarchy) return;
+    if (!canEdit || savedBaseline || baselineView || baselinesOpen || savingSharedCost || savingHierarchy) return;
     if ((!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo))) return;
     return handleHistory("redo");
   }
@@ -1529,6 +1627,9 @@ export function GanttChartView({
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    baselineView,
+    savedBaseline,
+    baselinesOpen,
     historyReady,
     effectiveCanUndo,
     effectiveCanRedo,
@@ -1600,7 +1701,6 @@ export function GanttChartView({
   // phase rollups below) counts working days only — the project's own
   // Working days, holidays left out — same as Expected progress does.
   const holidaySet = useMemo(() => new Set(holidays), [holidays]);
-  const renderNonWorkingDays = useCallback((geometry: CalendarLayerGeometry) => <GanttNonWorkingLayer {...geometry} workingDays={workingDays} holidays={holidays} events={events} />, [workingDays, holidays, events]);
   const workSchedule = useMemo(
     () => ({ workingDays, holidays: holidaySet }),
     [workingDays, holidaySet]
@@ -1802,6 +1902,7 @@ export function GanttChartView({
         name: string;
         hasTasks: boolean;
         isMilestone: boolean;
+        weatherSensitive?: boolean;
         priority: TaskPriority;
         weight: number;
       }
@@ -1816,6 +1917,7 @@ export function GanttChartView({
         hasTasks: category.tasks.length > 0,
         // Only while it has no tasks — see CostCategory's own isMilestone.
         isMilestone: category.tasks.length === 0 && category.isMilestone,
+        weatherSensitive: category.weatherSensitive,
         priority: category.priority,
         // Already the sum of its tasks' weights while it has any — see
         // lib/cost-estimate/weights.ts.
@@ -2005,7 +2107,7 @@ export function GanttChartView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoriesForDisplay, percentCompleteByCategoryId, collapsedPhaseIds]);
 
-  const [pendingScheduleOverrides, setScheduleOverride, clearScheduleOverride, updateScheduleOverrides] =
+  const [pendingScheduleOverrides, , , updateScheduleOverrides] =
     usePendingOverrides<ScheduleOverride>(categories, (rows, id, value) => {
       const task = rows.flatMap(category => category.tasks).find(task => task.id === id);
       return task?.plannedStartDate === value.start && task?.plannedEndDate === value.end;
@@ -2020,13 +2122,33 @@ export function GanttChartView({
   // file) rather than reusing pendingScheduleOverrides above.
   const [
     pendingCategoryScheduleOverrides,
-    setCategoryScheduleOverride,
-    clearCategoryScheduleOverride,
+    ,
+    ,
     updateCategoryScheduleOverrides,
   ] = usePendingOverrides<ScheduleOverride>(categories, (rows, id, value) => {
     const category = rows.find(category => category.id === id);
     return category?.plannedStartDate === value.start && category?.plannedEndDate === value.end;
   });
+
+  const baselineCurrentRows = useMemo(() => {
+    if (!baselineView && !baselinesOpen) return [];
+    return scheduleContext(categoriesForDisplay, workingDays, holidays).rows.map(row => {
+      const [kind, id] = row.key.split(":");
+      const dates = kind === "task" ? pendingScheduleOverrides.get(Number(id)) : pendingCategoryScheduleOverrides.get(Number(id));
+      return dates ? { ...row, start: dates.start, end: dates.end } : row;
+    });
+  }, [baselineView, baselinesOpen, categoriesForDisplay, workingDays, holidays, pendingScheduleOverrides, pendingCategoryScheduleOverrides]);
+
+  const scheduleAnalysis = useMemo(() => {
+    const context = scheduleContext(categoriesForDisplay, workingDays, holidays);
+    context.rows = context.rows.map(row => {
+      const [kind, id] = row.key.split(":");
+      const dates = kind === "task" ? pendingScheduleOverrides.get(Number(id)) : pendingCategoryScheduleOverrides.get(Number(id));
+      return dates ? { ...row, start: dates.start, end: dates.end } : row;
+    });
+    return calculateCriticalPath(context);
+  }, [categoriesForDisplay, workingDays, holidays, pendingScheduleOverrides, pendingCategoryScheduleOverrides]);
+  const criticalPath = showCriticalPath ? scheduleAnalysis : null;
 
   function clearHistoryOverrides() {
     for (const [id, value] of pendingNameOverrides) clearNameOverride(id, value);
@@ -2197,10 +2319,51 @@ export function GanttChartView({
       };
     });
     return assessProjectSchedule({ project: { startDate: projectStartDate, targetEndDate: projectEndDate, actualEndDate: null, workingDays, holidays },
+      baseline: latestBaselineSlot(initialBaselines.baselines ?? [], 0),
       categories: forecastCategories, taskRecords: taskProgressToday, categoryRecords: categoryProgressToday, today: forecastToday });
-  }, [categoriesForDisplay, pendingCategoryScheduleOverrides, pendingScheduleOverrides, projectStartDate, projectEndDate, workingDays, holidays, taskProgressToday, categoryProgressToday, forecastToday]);
+  }, [categoriesForDisplay, pendingCategoryScheduleOverrides, pendingScheduleOverrides, projectStartDate, projectEndDate, workingDays, holidays, taskProgressToday, categoryProgressToday, forecastToday, initialBaselines]);
 
-  const totalColumnsWidth = RESIZABLE_COLUMN_IDS.reduce(
+  const [pendingPriorityOverrides, setPriorityOverride, clearPriorityOverride] =
+    usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.tasks.some(task => task.id === id && task.priority === value)));
+  // Same "separate Map, different id space" reasoning as
+  // pendingCategoryNameOverrides below — a category's own priority
+  // override, one level up from pendingPriorityOverrides above.
+  const [
+    pendingCategoryPriorityOverrides,
+    setCategoryPriorityOverride,
+    clearCategoryPriorityOverride,
+  ] = usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.id === id && category.priority === value));
+  const [pendingNameOverrides, setNameOverride, clearNameOverride] =
+    usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.tasks.some(task => task.id === id && task.name === value)));
+  const [
+    pendingCategoryNameOverrides,
+    setCategoryNameOverride,
+    clearCategoryNameOverride,
+  ] = usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.id === id && category.name === value));
+
+  const publishedCategories = useMemo(() => localCategoriesForDisplay.map(category => {
+    const categorySchedule = pendingCategoryScheduleOverrides.get(category.id);
+    return { ...category,
+      name: pendingCategoryNameOverrides.get(category.id) ?? category.name,
+      priority: (pendingCategoryPriorityOverrides.get(category.id) ?? category.priority) as TaskPriority,
+      ...(categorySchedule ? { plannedStartDate: categorySchedule.start, plannedEndDate: categorySchedule.end } : {}),
+      tasks: category.tasks.map(task => {
+        const schedule = pendingScheduleOverrides.get(task.id);
+        return { ...task, name: pendingNameOverrides.get(task.id) ?? task.name,
+          priority: (pendingPriorityOverrides.get(task.id) ?? task.priority) as TaskPriority,
+          ...(schedule ? { plannedStartDate: schedule.start, plannedEndDate: schedule.end } : {}),
+        };
+      }),
+    };
+  }), [localCategoriesForDisplay, pendingCategoryScheduleOverrides, pendingCategoryNameOverrides, pendingCategoryPriorityOverrides,
+    pendingScheduleOverrides, pendingNameOverrides, pendingPriorityOverrides]);
+
+  const availableColumnIds = RESIZABLE_COLUMN_IDS.filter(id => savedBaseline || (id !== "baselineStart" && id !== "baselineEnd"));
+  const visibleColumnIds = availableColumnIds.filter(id => !hiddenColumns.includes(id));
+  const columnStyles = useMemo(() => Object.fromEntries(RESIZABLE_COLUMN_IDS.map(id =>
+    [id, { width: columnWidths[id], flex: `0 0 ${columnWidths[id]}px`, boxSizing: "border-box", display: hiddenColumns.includes(id) ? "none" : undefined }]
+  )) as Record<ResizableColumnId, CSSProperties>, [columnWidths, hiddenColumns]);
+  const totalColumnsWidth = visibleColumnIds.reduce(
     (sum, id) => sum + columnWidths[id],
     0
   );
@@ -2221,6 +2384,13 @@ export function GanttChartView({
   const [panelWidthOverride, setPanelWidthOverride] = useState<number | null>(
     null
   );
+  const toggleColumn = useCallback((id: ResizableColumnId) => {
+    // Reopening a column starts at its compact value width, including after
+    // an earlier manual resize or a development hot reload.
+    setColumnWidths(previous => ({ ...previous, [id]: DEFAULT_COLUMN_WIDTHS[id] }));
+    setHiddenColumns(previous => previous.includes(id) ? previous.filter(column => column !== id) : [...previous, id]);
+    setPanelWidthOverride(null);
+  }, [setColumnWidths]);
   const visiblePanelWidth = Math.min(
     panelWidthOverride ?? totalColumnsWidth,
     totalColumnsWidth
@@ -2229,6 +2399,10 @@ export function GanttChartView({
   // Earliest start / latest end across every rendered row (phase and
   // task), used only to estimate how many header columns the current
   // zoom level will draw — see estimateColumnCount above.
+  const selectedBaselineRows = useMemo(() => new Map(
+    baselineRows(savedBaseline?.snapshot.rows ?? []).map(row => [row.key, row])
+  ), [savedBaseline]);
+  const baselineExtent = useMemo(() => baselineOverlayExtent(savedBaseline, effectiveTasks), [savedBaseline, effectiveTasks]);
   const timelineExtent = useMemo(() => {
     if (effectiveTasks.length === 0) return null;
     let min = effectiveTasks[0].start.getTime();
@@ -2237,8 +2411,12 @@ export function GanttChartView({
       if (t.start.getTime() < min) min = t.start.getTime();
       if (t.end.getTime() > max) max = t.end.getTime();
     }
+    if (baselineExtent) {
+      min = Math.min(min, baselineExtent.min.getTime());
+      max = Math.max(max, baselineExtent.max.getTime());
+    }
     return { min: new Date(min), max: new Date(max) };
-  }, [effectiveTasks]);
+  }, [effectiveTasks, baselineExtent]);
 
   // Measures the chart's own bordered wrapper so columnWidth can be
   // widened to fill it exactly when the project's date range is short
@@ -2340,6 +2518,13 @@ export function GanttChartView({
     [effectiveTasks, collapsedPhaseIds]
   );
 
+  const renderNonWorkingDays = useCallback((geometry: CalendarLayerGeometry) =>
+    <GanttNonWorkingLayer {...geometry} workingDays={workingDays} holidays={holidays} events={events} />,
+  [workingDays, holidays, events]);
+  const renderBaselineBars = useCallback((geometry: CalendarLayerGeometry) =>
+    <GanttBaselineLayer {...geometry} baseline={savedBaseline} rows={visibleTasks} rowHeight={ROW_HEIGHT} />,
+  [savedBaseline, visibleTasks]);
+
   // Optimistic overrides for the task-list panel's own Priority/Task-name/
   // Phase-name cells — same usePendingOverrides mechanism
   // pendingScheduleOverrides above uses for the chart's bars, just three
@@ -2356,40 +2541,6 @@ export function GanttChartView({
   // different id spaces (e.g. task 1 and category 1 can both exist at
   // once), so sharing one Map risked a phase-name override silently
   // showing up on an unrelated same-numbered task, or vice versa.
-  const [pendingPriorityOverrides, setPriorityOverride, clearPriorityOverride] =
-    usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.tasks.some(task => task.id === id && task.priority === value)));
-  // Same "separate Map, different id space" reasoning as
-  // pendingCategoryNameOverrides below — a category's own priority
-  // override, one level up from pendingPriorityOverrides above.
-  const [
-    pendingCategoryPriorityOverrides,
-    setCategoryPriorityOverride,
-    clearCategoryPriorityOverride,
-  ] = usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.id === id && category.priority === value));
-  const [pendingNameOverrides, setNameOverride, clearNameOverride] =
-    usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.tasks.some(task => task.id === id && task.name === value)));
-  const [
-    pendingCategoryNameOverrides,
-    setCategoryNameOverride,
-    clearCategoryNameOverride,
-  ] = usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.id === id && category.name === value));
-
-  const publishedCategories = useMemo(() => localCategoriesForDisplay.map(category => {
-    const categorySchedule = pendingCategoryScheduleOverrides.get(category.id);
-    return { ...category,
-      name: pendingCategoryNameOverrides.get(category.id) ?? category.name,
-      priority: (pendingCategoryPriorityOverrides.get(category.id) ?? category.priority) as TaskPriority,
-      ...(categorySchedule ? { plannedStartDate: categorySchedule.start, plannedEndDate: categorySchedule.end } : {}),
-      tasks: category.tasks.map(task => {
-        const schedule = pendingScheduleOverrides.get(task.id);
-        return { ...task, name: pendingNameOverrides.get(task.id) ?? task.name,
-          priority: (pendingPriorityOverrides.get(task.id) ?? task.priority) as TaskPriority,
-          ...(schedule ? { plannedStartDate: schedule.start, plannedEndDate: schedule.end } : {}),
-        };
-      }),
-    };
-  }), [localCategoriesForDisplay, pendingCategoryScheduleOverrides, pendingCategoryNameOverrides, pendingCategoryPriorityOverrides,
-    pendingScheduleOverrides, pendingNameOverrides, pendingPriorityOverrides]);
   const publishGantt = estimateSync?.publishGantt;
   useLayoutEffect(() => {
     previewHistory.observe(publishedCategories);
@@ -2607,13 +2758,19 @@ export function GanttChartView({
       root!.querySelectorAll<SVGGElement>("[data-gantt-row-id]").forEach(node => {
         const selected = selectedBarIds.has(node.dataset.ganttRowId ?? "");
         node.toggleAttribute("data-gantt-multi-selected", selected);
+        const key = baselineRowKey(node.dataset.ganttRowId ?? "");
+        node.toggleAttribute("data-gantt-critical", !!key && !!criticalPath?.criticalKeys.includes(key));
+      });
+      root!.querySelectorAll<SVGGElement>("[data-gantt-from][data-gantt-to]").forEach(node => {
+        const from = baselineRowKey(node.dataset.ganttFrom ?? ""), to = baselineRowKey(node.dataset.ganttTo ?? "");
+        node.toggleAttribute("data-gantt-critical-link", !!criticalPath?.criticalLinks.some(link => link.from === from && link.to === to));
       });
     }
     markSelected();
     const observer = new MutationObserver(markSelected);
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [selectedBarIds, calendarView]);
+  }, [selectedBarIds, calendarView, baselineView, criticalPath]);
   useEffect(() => {
     function clear(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -2624,9 +2781,32 @@ export function GanttChartView({
     return () => window.removeEventListener("keydown", clear);
   }, []);
 
-  function persistBarGroup(changes: ScheduleDateChange[]) {
-    if (changes.length === 0) return Promise.resolve();
+  function persistBarGroup(changes: ScheduleDateChange[], onPreview?: (changes: ScheduleDateChange[]) => void) {
+    if (!canEdit) return Promise.resolve(false);
+    if (changes.length === 0) return Promise.resolve(true);
     setBarGroupError(null);
+    const requested = changes;
+    function restoreRequestedPreview() {
+      const tasks = new Map<number, ScheduleOverride | null>(), categories = new Map<number, ScheduleOverride | null>();
+      for (const change of requested) (change.kind === "category" ? categories : tasks).set(change.id,
+        change.previousStart && change.previousEnd ? { start: change.previousStart, end: change.previousEnd } : null);
+      updateScheduleOverrides(tasks); updateCategoryScheduleOverrides(categories);
+    }
+    try {
+      const context = scheduleContext(categoriesForDisplay, workingDays, holidays);
+      for (const row of context.rows) {
+        const pending = (row.key.startsWith("category:") ? pendingCategoryScheduleOverrides : pendingScheduleOverrides).get(Number(row.key.split(":")[1]));
+        if (pending) { row.start = pending.start; row.end = pending.end; }
+      }
+      changes = linkedScheduleChanges(context, changes);
+    } catch (error) {
+      restoreRequestedPreview();
+      onPreview?.([]);
+      setBarGroupError(error instanceof Error ? error.message : "Could not reschedule linked tasks.");
+      return Promise.resolve(false);
+    }
+    onPreview?.(changes);
+    if (!changes.length) { restoreRequestedPreview(); return Promise.resolve(true); }
     const tasks = new Map<number, ScheduleOverride | null>();
     const categories = new Map<number, ScheduleOverride | null>();
     for (const change of changes) {
@@ -2643,6 +2823,13 @@ export function GanttChartView({
     }, operation => queueEdit(operation));
     return barMoveQueue.current.enqueue(changes, {
       onBusy: setSavingBarGroup,
+      onConfirmed(positions) {
+        if (historyPreviewRef.current) return;
+        const tasks = new Map<number, ScheduleOverride | null>();
+        const categories = new Map<number, ScheduleOverride | null>();
+        for (const position of positions) (position.kind === "category" ? categories : tasks).set(position.id, position);
+        updateScheduleOverrides(tasks); updateCategoryScheduleOverrides(categories);
+      },
       onRollback(positions, message) {
         previewHistory.invalidate(); setHistoryPreview(null);
         groupDragCleanup.current?.();
@@ -2902,32 +3089,15 @@ export function GanttChartView({
   async function persistTaskDates(
     taskId: number,
     startIso: string,
-    endIso: string
+    endIso: string,
+    onPreview?: (changes: ScheduleDateChange[]) => void
   ): Promise<boolean> {
-    setScheduleError(null);
-    // Never let end fall before start — snap it to match start instead
-    // of erroring, per an explicit request. Clamped here too (not just
-    // in updateTaskSchedule, the actual source of truth) so the
-    // optimistic override two lines down already reflects the final,
-    // corrected value — without this, a drag or typed edit that crossed
-    // the two would flash the *wrong* (uncorrected) end date until
-    // router.refresh() below pulled the real one back down.
     if (endIso < startIso) endIso = startIso;
-    // Set *before* the await — see usePendingOverrides' own doc
-    // comment above for why: this needs to land before gantt-task-react
-    // resets its own drag visual state on this same mouseup, not after.
-    setScheduleOverride(taskId, { start: startIso, end: endIso });
-    const result = await queueEdit(() => updateTaskSchedule(taskId, projectId, startIso, endIso));
-    if (result.error) {
-      setScheduleError(result.error);
-      // Nothing was actually saved — drop the optimistic override so
-      // the bar falls back to its last-confirmed (server) position
-      // instead of getting stuck showing a change that never persisted.
-      clearScheduleOverride(taskId);
-      return false;
-    }
-    refreshAfterSaves(); // pulls the recomputed phase-row rollup back down
-    return true;
+    const item = categoriesForDisplay.flatMap(category => category.tasks).find(task => task.id === taskId);
+    if (!item) return false;
+    const previous = pendingScheduleOverrides.get(taskId);
+    return Boolean(await persistBarGroup([{ kind: "task", id: taskId, start: startIso, end: endIso,
+      previousStart: previous?.start ?? item.plannedStartDate, previousEnd: previous?.end ?? item.plannedEndDate }], onPreview));
   }
 
   function persistDrag(task: GanttTask): boolean {
@@ -2960,35 +3130,15 @@ export function GanttChartView({
   async function persistCategoryDates(
     categoryId: number,
     startIso: string,
-    endIso: string
+    endIso: string,
+    onPreview?: (changes: ScheduleDateChange[]) => void
   ): Promise<boolean> {
-    setScheduleError(null);
     if (endIso < startIso) endIso = startIso;
-    // Set *before* the await — see persistTaskDates' own matching
-    // comment above for why.
-    setCategoryScheduleOverride(categoryId, { start: startIso, end: endIso });
-    const result = await queueEdit(() => updateCategorySchedule(
-      categoryId,
-      projectId,
-      startIso,
-      endIso
-    ));
-    if (result.error) {
-      // TEMPORARY — scheduleError's own read side was removed earlier
-      // (see its own doc comment), so a failed save is otherwise 100%
-      // silent: just an optimistic flash that quietly reverts once the
-      // round trip lands, with no indication why. Logging here to
-      // actually see the real error message while tracking down why
-      // category schedule saves keep failing.
-      console.error("[persistCategoryDates] updateCategorySchedule failed:", result.error);
-      setScheduleError(result.error);
-      // Nothing was actually saved — drop the optimistic override, same
-      // reasoning as persistTaskDates' own rollback above.
-      clearCategoryScheduleOverride(categoryId);
-      return false;
-    }
-    refreshAfterSaves();
-    return true;
+    const item = categoriesForDisplay.find(category => category.id === categoryId);
+    if (!item) return false;
+    const previous = pendingCategoryScheduleOverrides.get(categoryId);
+    return Boolean(await persistBarGroup([{ kind: "category", id: categoryId, start: startIso, end: endIso,
+      previousStart: previous?.start ?? item.plannedStartDate, previousEnd: previous?.end ?? item.plannedEndDate }], onPreview));
   }
 
   // Typing a new Start or End date directly in the task list is an
@@ -3044,7 +3194,10 @@ export function GanttChartView({
       field === "start" ? value : isMilestone ? value : toIsoDate(row.start);
     const endIso =
       field === "end" ? value : isMilestone ? value : toIsoDate(trueEndDate(row));
-    persistTaskDates(Number(row.id), startIso, endIso);
+    void persistTaskDates(Number(row.id), startIso, endIso, changes => {
+      const corrected = changes.find(change => change.kind === "task" && change.id === Number(row.id));
+      inputEl.value = corrected?.[field] ?? toIsoDate(field === "start" ? row.start : trueEndDate(row));
+    });
   }
 
   // Same idea as handleTaskDateEdit above — only ever wired up to an
@@ -3079,7 +3232,10 @@ export function GanttChartView({
       field === "start" ? value : isMilestone ? value : toIsoDate(row.start);
     const endIso =
       field === "end" ? value : isMilestone ? value : toIsoDate(trueEndDate(row));
-    persistCategoryDates(categoryId, startIso, endIso);
+    void persistCategoryDates(categoryId, startIso, endIso, changes => {
+      const corrected = changes.find(change => change.kind === "category" && change.id === categoryId);
+      inputEl.value = corrected?.[field] ?? toIsoDate(field === "start" ? row.start : trueEndDate(row));
+    });
   }
 
   // Same direct-call pattern as persistTaskDates above — the Priority
@@ -3095,6 +3251,7 @@ export function GanttChartView({
   // old color for the full round trip. Same optimistic-override pattern
   // as persistTaskDates — see usePendingOverrides' own doc comment.
   async function handleTaskPriorityEdit(taskId: number, priority: string) {
+    if (!canEdit) return;
     setScheduleError(null);
     setPriorityOverride(taskId, priority);
     const result = await queueEdit(() => updateTaskPriority(taskId, projectId, priority));
@@ -3114,6 +3271,7 @@ export function GanttChartView({
     categoryId: number,
     priority: string
   ) {
+    if (!canEdit) return;
     setScheduleError(null);
     setCategoryPriorityOverride(categoryId, priority);
     const result = await queueEdit(() => updateCategoryPriority(categoryId, projectId, priority));
@@ -3250,6 +3408,7 @@ export function GanttChartView({
   // back to the *old* name for the whole router.refresh() round trip.
   async function handleCategoryRename(categoryId: number, value: string, previousValue: string) {
     setEditingCategoryId(null);
+    if (!canEdit) return;
     const originalId = categoryId;
     const trimmed = value.trim();
     if (!trimmed || trimmed === previousValue) {
@@ -3290,6 +3449,7 @@ export function GanttChartView({
   // prop) for the whole round trip before jumping to the new one.
   async function handleTaskRename(taskId: number, value: string, previousValue: string) {
     setEditingTaskId(null);
+    if (!canEdit) return;
     const originalId = taskId;
     const trimmed = value.trim();
     if (!trimmed || trimmed === previousValue) {
@@ -3360,7 +3520,7 @@ export function GanttChartView({
         }`}
         style={{ width: columnWidths[id] }}
       >
-        {COLUMN_LABEL[id]}
+        <span className="min-w-0 whitespace-normal leading-tight [overflow-wrap:anywhere]">{COLUMN_LABEL[id]}</span>
         {/* Stays fully inside this column's own box (no negative-offset
             overflow into the next column's) — an overflowing handle
             gets covered by the next column's div, since later flex
@@ -3392,7 +3552,7 @@ export function GanttChartView({
           style={{ width: totalColumnsWidth }}
           className="flex h-full items-center"
         >
-          {RESIZABLE_COLUMN_IDS.map((id) =>
+          {visibleColumnIds.map((id) =>
             id === "text" ? (
               <div
                 key={id}
@@ -3400,7 +3560,7 @@ export function GanttChartView({
                 style={{ width: columnWidths[id] }}
               >
                 <span>{COLUMN_LABEL[id]}</span>
-                <ProjectWriteButton
+                {!ganttLocked && <ProjectWriteButton
                   type="button"
                   onClick={handleAddPhase}
                   aria-label="Add task"
@@ -3408,7 +3568,7 @@ export function GanttChartView({
                   className="shrink-0 cursor-pointer rounded p-0.5 text-zinc-400 transition hover:bg-zinc-200 hover:text-zinc-700"
                 >
                   <Plus className="size-3.5" />
-                </ProjectWriteButton>
+                </ProjectWriteButton>}
                 <div
                   onMouseDown={handleResizeMouseDown(id)}
                   className="absolute top-0 right-0 z-10 h-full w-2 cursor-col-resize"
@@ -3479,6 +3639,7 @@ export function GanttChartView({
           const isFiller = row.id.startsWith(FILLER_ROW_ID_PREFIX);
           const category = isProject ? categoryById.get(row.id) : undefined;
           const task = !isProject ? taskById.get(row.id) : undefined;
+          const baselineRow = selectedBaselineRows.get(baselineRowKey(row.id) ?? "");
           const days = workingDaysBetween(row.start, trueEndDate(row));
           // A phase's Start/End only lock to a read-only rollup once it
           // actually has tasks to roll up — an empty one has nothing to
@@ -3492,6 +3653,13 @@ export function GanttChartView({
           const isGroup = isProject && (category?.hasTasks ?? true);
           // A milestone task, or a task-less category marked as one.
           const isMilestoneRow = !isFiller && row.type === "milestone";
+          const weatherIndicator = !isMilestoneRow && (category?.weatherSensitive || task?.weatherSensitive) ? (
+            <span role="img" aria-label="Weather-sensitive task" title="Weather-sensitive task" className="ml-1 inline-flex size-5 shrink-0 items-center justify-center text-zinc-400">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+                <path transform="translate(0 4)" d="M15.5 13.5H5.8a3.8 3.8 0 1 1 .4-7.6 5.8 5.8 0 0 1 11.4 0h.6a3.8 3.8 0 0 1 .5 7.6" />
+              </svg>
+            </span>
+          ) : null;
           const rowKind = isProject ? "category" : "task";
           const savedRowId = category?.id ?? task?.id ?? 0;
           const parentId = task?.categoryId ?? null;
@@ -3584,8 +3752,9 @@ export function GanttChartView({
               {rowAccent && <span aria-hidden="true" className="pointer-events-none absolute inset-y-px left-0 w-1" style={{ backgroundColor: rowAccent }} />}
               <div
                 className="flex h-full shrink-0 items-center gap-1 border-r border-zinc-200 px-2 text-zinc-900"
-                style={{ width: columnWidths.text }}
+                style={columnStyles.text}
               >
+                {ganttLocked && !isFiller && <span aria-hidden="true" className="h-full w-3.5 shrink-0" />}
                 {canEdit && !isFiller && (
                   <button
                     type="button"
@@ -3672,7 +3841,7 @@ export function GanttChartView({
                 ) : (
                   <span className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
                 )}
-                {isProject && category && editingCategoryId === category.id ? (
+                {isProject && category && !ganttLocked && editingCategoryId === category.id ? (
                   // Shown either right after handleAddPhase's own create
                   // call succeeds, or any time the name button just below
                   // is clicked — a phase's own name is always renameable
@@ -3722,7 +3891,7 @@ export function GanttChartView({
                     type="button"
                     onClick={() => setEditingCategoryId(category.id)}
                     title="Click to rename"
-                    className={`min-w-0 flex-1 cursor-pointer truncate text-left transition ${
+                    className={`flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left transition ${
                       isGroup ? "font-bold" : "font-medium"
                     } ${isMilestoneRow ? "text-blue-600 hover:text-blue-500" : "hover:text-zinc-600"}`}
                   >
@@ -3730,9 +3899,9 @@ export function GanttChartView({
                         usePendingOverrides) — without this, closing the
                         rename input flashed back to the *old* row.name
                         for the whole router.refresh() round trip. */}
-                    {pendingCategoryNameOverrides.get(category.id) ?? category.name}
+                    <span className="truncate">{pendingCategoryNameOverrides.get(category.id) ?? category.name}</span>
                   </ProjectWriteButton>
-                ) : !isProject && task && editingTaskId === task.id ? (
+                ) : !isProject && task && !ganttLocked && editingTaskId === task.id ? (
                   // Same inline rename input as a phase's own name above,
                   // just indented to match a task row's own nesting level.
                   // ml-4 (margin, not the pl-4 padding the static span/
@@ -3788,7 +3957,7 @@ export function GanttChartView({
                       // same convention as a phase's own name button
                       // just above, not bold since a task row isn't. A
                       // milestone's name is blue, like its diamond.
-                      `min-w-0 flex-1 cursor-pointer truncate text-left font-medium transition ${
+                      `flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left font-medium transition ${
                         isMilestoneRow
                           ? "text-blue-600 hover:text-blue-500"
                           : "pl-4 hover:text-zinc-600"
@@ -3801,7 +3970,7 @@ export function GanttChartView({
                         flashed back to the *old* row.name for the whole
                         router.refresh() round trip before jumping to the
                         new one. */}
-                    {pendingNameOverrides.get(task.id) ?? task.name}
+                    <span className="truncate">{pendingNameOverrides.get(task.id) ?? task.name}</span>
                   </ProjectWriteButton>
                 ) : (
                   // Filler rows, or a brand new subtask's own temporary
@@ -3817,13 +3986,14 @@ export function GanttChartView({
                     {row.name}
                   </span>
                 )}
+                {weatherIndicator}
                 {/* Formerly their own Actions column, moved in here per
                     an explicit user request — a phase row's add-task/
                     edit pair, or a task row's own single edit button.
                     Delete lives inside each row's own Edit modal (see
                     CategoryForm's/SubtaskForm's own showDeleteButton /
                     built-in Delete button), not a button here. */}
-                {isProject && category ? (
+                {!ganttLocked && (isProject && category ? (
                   <>
                     <ProjectWriteButton
                       type="button"
@@ -3860,11 +4030,11 @@ export function GanttChartView({
                       <EditIcon className="size-3.5" />
                     </ProjectWriteButton>
                   )
-                )}
+                ))}
               </div>
               <div
                 className="relative flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.start }}
+                style={columnStyles.start}
                 data-phase-info-cell={categoryDatesLocked ? true : undefined}
                 onClick={
                   categoryDatesLocked
@@ -3985,7 +4155,7 @@ export function GanttChartView({
               </div>
               <div
                 className="relative flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.end }}
+                style={columnStyles.end}
                 data-phase-info-cell={categoryDatesLocked ? true : undefined}
                 onClick={
                   categoryDatesLocked
@@ -4069,15 +4239,27 @@ export function GanttChartView({
                     document.body
                   )}
               </div>
+              {savedBaseline && (["baselineStart", "baselineEnd"] as const).map(column => {
+                const value = column === "baselineStart" ? baselineRow?.start : baselineRow?.end;
+                return <div key={column}
+                  className="flex h-full shrink-0 items-center border-r border-zinc-200 px-2 text-xs text-zinc-500"
+                  style={columnStyles[column]}
+                  title={isFiller ? undefined : savedBaseline
+                    ? `${savedBaseline.name} ? ${COLUMN_LABEL[column]}` : "Select a baseline to view its saved dates"}>
+                  {isFiller ? null : value ? <time dateTime={value}>{toDate(value).toLocaleDateString("en-US", {
+                    month: "2-digit", day: "2-digit", year: "numeric",
+                  })}</time> : isGroup ? "" : "?"}
+                </div>;
+              })}
               <div
                 className="flex h-full shrink-0 items-center justify-end border-r border-zinc-200 px-2"
-                style={{ width: columnWidths.duration }}
+                style={columnStyles.duration}
               >
                 {isFiller || isMilestoneRow ? null : days}
               </div>
               <div
                 className="relative flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.priority }}
+                style={columnStyles.priority}
               >
                 {/* A category row gets its own priority cell too now
                     (see CostCategory.priority's own doc comment) —
@@ -4211,7 +4393,7 @@ export function GanttChartView({
               </div>
               <div
                 className="flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.weight }}
+                style={columnStyles.weight}
               >
                 {/* See WeightButton. A category with tasks is the sum of
                     its tasks' weights, so it's shown muted. */}
@@ -4234,7 +4416,7 @@ export function GanttChartView({
               </div>
               <div
                 className="flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.assigned }}
+                style={columnStyles.assigned}
               >
                 {/* Unlike Priority above, a category row DOES get its
                     own cell here — see CategoryWorkerAssignments's own
@@ -4304,7 +4486,7 @@ export function GanttChartView({
               </div>
               <div
                 className="relative flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.equipment }}
+                style={columnStyles.equipment}
               >
                 {!isMilestoneRow && (task || (isProject && category && !category.hasTasks)) && (() => {
                   const key = task ? `task-${task.id}` : `category-${category!.id}`;
@@ -4319,7 +4501,7 @@ export function GanttChartView({
               </div>
               <div
                 className="relative flex h-full shrink-0 items-center border-r border-zinc-200"
-                style={{ width: columnWidths.percentComplete }}
+                style={columnStyles.percentComplete}
                 data-phase-info-cell={
                   isProject && category?.hasTasks ? true : undefined
                 }
@@ -4476,7 +4658,7 @@ export function GanttChartView({
               </div>
               <div
                 className="flex h-full shrink-0 items-center"
-                style={{ width: columnWidths.expected }}
+                style={columnStyles.expected}
               >
                 {!isFiller &&
                   (() => {
@@ -4564,6 +4746,23 @@ export function GanttChartView({
                     );
                   })()}
               </div>
+              {CPM_COLUMN_IDS.map(id => {
+                const key = baselineRowKey(row.id) ?? "";
+                const dates = scheduleAnalysis.dates[key];
+                const unavailable = scheduleAnalysis.error || (isGroup ? "CPM applies to individual tasks and milestones; phase rows summarize their subtasks." : "Complete task dates and dependencies to calculate schedule analysis.");
+                const remainingFloat = tooltipForecast.taskFloat[key];
+                const value = id === "remainingFloat" ? !isFiller && remainingFloat ? `${remainingFloat.remainingWorkingDays} days` : ""
+                  : !isFiller && dates ? id === "totalFloat" ? `${scheduleAnalysis.float[key]} days`
+                  : id === "critical" ? scheduleAnalysis.float[key] === 0 ? "Yes" : "No"
+                  : dates[id].split("-").slice(1).concat(dates[id].slice(0, 4)).join("/") : isGroup ? "" : "?";
+                return <div key={id} style={columnStyles[id]} title={isFiller ? undefined : id === "remainingFloat"
+                  ? remainingFloat ? "Forecast allowance in working days before the task's CPM latest finish. Negative values mean the allowance is exceeded."
+                    : tooltipForecast.reason
+                  : dates ? id === "totalFloat" ? "Scheduling allowance in working days before the calculated project finish is delayed." : "Calculated from the current planned schedule, dependencies, and working calendar." : unavailable}
+                  className="flex h-full shrink-0 items-center border-l border-zinc-200 px-2 text-xs text-zinc-600">
+                  {!isFiller && value}
+                </div>;
+              })}
             </div>
           );
         })}
@@ -4627,39 +4826,15 @@ export function GanttChartView({
             zoom, print, share, lock, settings, ...) was the original
             ask, but none of those other actions have a real feature
             behind them in this app, so they're not here as decoration. */}
-        <div className="flex items-center gap-1.5 border border-zinc-200 bg-zinc-50 px-3 py-2">
+        <div data-gantt-toolbar className="sticky top-0 z-30 flex flex-wrap items-center gap-1.5 border border-zinc-200 bg-zinc-50 px-3 py-2">
           <ViewMenu
             views={SCHEDULE_VIEWS}
-            value={calendarView ? "calendar" : "gantt"}
-            onChange={(scheduleView) => setCalendarView(scheduleView === "calendar")}
+            value={scheduleView}
+            onChange={setScheduleView}
           />
-          <div className="mx-1.5 h-6 w-px bg-zinc-200" />
-          <ProjectWriteButton
-            type="button"
-            onClick={handleUndo}
-            disabled={(!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo)) || savingSharedCost || savingHierarchy}
-            aria-label="Undo"
-            title="Undo last action (Ctrl+Z)"
-            aria-busy={isUndoRedoPending}
-            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-          >
-            <Undo2 className="size-4" />
-          </ProjectWriteButton>
-          <ProjectWriteButton
-            type="button"
-            onClick={handleRedo}
-            disabled={(!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo)) || savingSharedCost || savingHierarchy}
-            aria-label="Redo"
-            title="Redo last action (Ctrl+Y)"
-            aria-busy={isUndoRedoPending}
-            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-          >
-            <Redo2 className="size-4" />
-          </ProjectWriteButton>
-          {historyError && <span role="status" className="ml-2 text-xs text-red-600">{historyError}</span>}
+          {!baselineView && <>
           {/* Zoom is the Gantt view's alone. Week isn't offered here —
               see the `view` state's own doc comment above for why. */}
-          {!calendarView && <div className="mx-1.5 h-6 w-px bg-zinc-200" />}
           {!calendarView && TIMELINE_VIEW_OPTIONS.map((option) => (
             <button
               key={option}
@@ -4676,8 +4851,53 @@ export function GanttChartView({
               {option}
             </button>
           ))}
-          {!calendarView && canEdit && <span className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
-            {savingBarGroup ? "Saving schedules..." : selectedBarIds.size > 0 ? `${selectedBarIds.size} bars selected` : "Shift-click bars to select"}
+          {!calendarView && <div className="mx-1.5 h-6 w-px bg-zinc-200" />}
+          <ProjectWriteButton
+            type="button"
+            onClick={handleUndo}
+            disabled={!!savedBaseline || (!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo)) || savingSharedCost || savingHierarchy}
+            aria-label="Undo"
+            title="Undo last action (Ctrl+Z)"
+            aria-busy={isUndoRedoPending}
+            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
+          >
+            <Undo2 className="size-4" />
+          </ProjectWriteButton>
+          <ProjectWriteButton
+            type="button"
+            onClick={handleRedo}
+            disabled={!!savedBaseline || (!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo)) || savingSharedCost || savingHierarchy}
+            aria-label="Redo"
+            title="Redo last action (Ctrl+Y)"
+            aria-busy={isUndoRedoPending}
+            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
+          >
+            <Redo2 className="size-4" />
+          </ProjectWriteButton>
+          {historyError && <span role="status" className="ml-2 text-xs text-red-600">{historyError}</span>}
+          </>}
+          {!calendarView && !baselineView && <button
+            type="button"
+            aria-label={ganttLocked ? "Unlock Gantt chart" : "Lock Gantt chart"}
+            title={ganttLocked ? "Unlock Gantt chart to edit" : "Lock Gantt chart to prevent accidental changes"}
+            aria-pressed={ganttLocked}
+            onClick={() => { cancelBarClick(); setGanttLocked(locked => !locked); }}
+            className="flex size-8 cursor-pointer items-center justify-center rounded-[2px] text-zinc-700 transition hover:bg-zinc-200 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400"
+          >
+            {ganttLocked ? <LockKeyhole aria-hidden="true" className="size-4" strokeWidth={1.6} /> : <LockKeyholeOpen aria-hidden="true" className="size-4" strokeWidth={1.6} />}
+          </button>}
+          {!calendarView && !baselineView && <GanttColumnMenu
+            columns={availableColumnIds.filter(id => id !== "text").map(id => ({ id, label: COLUMN_LABEL[id], group: COLUMN_GROUP[id] }))}
+            hidden={new Set(hiddenColumns)} onToggle={toggleColumn} />}
+          <div ref={setBaselineControlsElement} className="contents" />
+          {savedBaseline && <div className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-500">
+            <button type="button" onClick={() => setBaselineDetails(savedBaseline)} aria-label={`View ${savedBaseline.name} details`} title="View baseline details" className="cursor-pointer text-zinc-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400">{savedBaseline.name}</button>
+            <span aria-hidden="true" className="text-zinc-300">|</span>
+            <span>Saved {new Date(savedBaseline.created_at).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} by <span className="font-semibold text-zinc-700">{savedBaseline.creator_name || "Unknown user"}</span></span>
+          </div>}
+          {!baselineView && <>
+          {!calendarView && canEdit && (savingBarGroup || selectedBarIds.size > 0) && <span className={`${savedBaseline ? "" : "ml-auto"} flex items-center gap-2 text-xs text-zinc-500`}>
+            {savingBarGroup ? "Saving schedules..." : `${selectedBarIds.size} bars selected`}
             {selectedBarIds.size > 0 && <button type="button" onClick={() => setSelectedBarIds(new Set())} className="cursor-pointer underline underline-offset-2">Clear</button>}
           </span>}
           {/* Only while something's ticked in the task list. */}
@@ -4692,8 +4912,27 @@ export function GanttChartView({
               Delete {selectedCount} selected
             </ProjectWriteButton>
           )}
+          </>}
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+          {!calendarView && !baselineView && <label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-xs text-zinc-700" title="Highlight the current plan's zero-float activities. Plotted starts are respected; saved baselines and task dates are unchanged.">
+            <span className="relative inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center">
+              <input type="checkbox" checked={showCriticalPath} onChange={event => setShowCriticalPath(event.target.checked)}
+                className="peer m-0 block h-[14px] w-[14px] shrink-0 cursor-pointer appearance-none rounded-[2px] border border-zinc-300 bg-white p-0 checked:border-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-200 focus-visible:outline-none" />
+              <span aria-hidden="true" className="pointer-events-none absolute left-[4px] top-[4px] block h-[6px] w-[6px] rounded-[1px] bg-zinc-900 opacity-0 peer-checked:opacity-100" />
+            </span>
+            Show critical path
+          </label>}
+          {!calendarView && !baselineView && showCriticalPath && criticalPath?.error && <span role="status" className="text-xs text-amber-700">{criticalPath.error}</span>}
+          <button type="button" onClick={() => setBaselinesOpen(true)} aria-haspopup="dialog" className="shrink-0 cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900">Set baseline</button>
+          </div>
         </div>
 
+        <BaselineComparisonView key={projectId} projectId={projectId} initialBaselines={initialBaselines} currentRows={baselineCurrentRows} visible={baselineView} manageOpen={baselinesOpen} onManageClose={() => setBaselinesOpen(false)}
+          onBaselinesChange={onBaselinesChange}
+          controlsContainer={baselineControlsElement}
+          viewedBaseline={savedBaseline} onViewBaseline={baseline => { cancelBarClick(); setViewedBaseline(baseline); setScheduleView("gantt"); }}
+          canSave={canRecordProgress} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending}
+          onCompare={() => setScheduleView("baseline")} />
         {barGroupError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{barGroupError}</p>}
         {/* Always the real chart, even with zero phases yet — a plain
             "add your first phase" placeholder here used to replace the
@@ -4720,7 +4959,7 @@ export function GanttChartView({
         {/* Hidden, not unmounted, while the Calendar view is showing —
             the chart's own scroll/resize wiring is set up once on mount,
             so remounting it on the way back isn't safe. */}
-        <div className={calendarView ? "hidden" : "contents"}>
+        <div className={calendarView || baselineView ? "hidden" : "contents"}>
             {/* Expand/Collapse-all and Show/Hide Task List are still
                 removed for now — the Gantt chart's own toolbar gets a
                 fuller design pass later. Day/Month/Year zoom is live
@@ -4811,14 +5050,19 @@ export function GanttChartView({
               // itself, milestone-label hiding, the date-input
               // calendar-icon/active-state rules).
               className="gantt-task-react-root"
-              style={{ "--gantt-successor-arrow": `url("#${successorArrowId}")` } as CSSProperties}
-              // Month zoom hides the bars' own labels (see globals.css).
+              style={{ "--gantt-successor-arrow": `url("#${successorArrowId}")`, "--gantt-critical-arrow": `url("#${successorArrowId}-critical")` } as CSSProperties}
               data-zoom={view}
+              data-gantt-locked={ganttLocked ? "true" : undefined}
+              data-baseline-overlay={savedBaseline ? "true" : undefined}
+              data-critical-path={showCriticalPath ? successorArrowId : undefined}
             >
               <svg aria-hidden="true" focusable="false" width="0" height="0" className="absolute">
                 <defs>
-                  <marker id={successorArrowId} viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto" markerUnits="userSpaceOnUse">
+                  <marker id={successorArrowId} viewBox="0 0 6 6" markerWidth="5" markerHeight="5" refX="4.5" refY="3" orient="auto" markerUnits="userSpaceOnUse">
                     <path d="M1.5 1 4.5 3 1.5 5" fill="none" stroke="#71717a" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
+                  </marker>
+                  <marker id={`${successorArrowId}-critical`} viewBox="0 0 6 6" markerWidth="5" markerHeight="5" refX="4.5" refY="3" orient="auto" markerUnits="userSpaceOnUse">
+                    <path d="M1.5 1 4.5 3 1.5 5" fill="none" stroke="#dc2626" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
                   </marker>
                 </defs>
               </svg>
@@ -4833,15 +5077,19 @@ export function GanttChartView({
                 <TaskListRenderContext.Provider value={{ table: CustomTaskListTable, header: CustomTaskListHeader }}>
                 <CalendarGantt
                   renderNonWorkingDays={renderNonWorkingDays}
+                  renderBaselineBars={renderBaselineBars}
+                  displayRangeStart={baselineExtent?.min.getTime()}
+                  displayRangeEnd={baselineExtent?.max.getTime()}
                   tasks={chartTasks}
                   viewMode={VIEW_MODE[view]}
                   rowHeight={ROW_HEIGHT}
+                  barFill={savedBaseline ? 30 : 60}
                   headerHeight={HEADER_HEIGHT}
                   listCellWidth={showTaskList ? `${visiblePanelWidth}px` : ""}
                   columnWidth={effectiveColumnWidth}
                   todayColor="rgba(252, 211, 77, 0.15)"
                   arrowColor="#71717a"
-                  arrowIndent={12}
+                  arrowIndent={8}
                   // Blue like the task list's milestone diamond and name
                   // (Tailwind's blue-600 / blue-700).
                   milestoneBackgroundColor="#155dfc"
@@ -4905,6 +5153,24 @@ export function GanttChartView({
         </div>
       </div>
 
+      <Modal open={baselineDetails !== null} onClose={() => setBaselineDetails(null)} title={baselineDetails?.name ?? "Baseline"} icon={<StickyNote className="size-5" />}>
+        {baselineDetails && <div className="flex flex-col gap-5 text-sm text-zinc-700">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3">
+            <dt className="text-zinc-500">Saved</dt>
+            <dd>{new Date(baselineDetails.created_at).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</dd>
+            <dt className="text-zinc-500">Set by</dt>
+            <dd>{baselineDetails.creator_name || "Unknown user"}</dd>
+          </dl>
+          <section className="-mx-6 border-t border-zinc-200 px-6 pt-4">
+            <h3 className="mb-2 font-semibold text-zinc-800">Notes</h3>
+            <p className="whitespace-pre-wrap break-words">{baselineDetails.reason || "No notes recorded."}</p>
+          </section>
+
+        </div>}
+        <ModalFooter>
+          <button type="button" onClick={() => setBaselineDetails(null)} className="cursor-pointer rounded border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-50">Close</button>
+        </ModalFooter>
+      </Modal>
       <Modal
         open={projectInsightsOpen}
         onClose={() => setProjectInsightsOpen(false)}
@@ -4988,9 +5254,11 @@ export function GanttChartView({
         {categoryModal && (
           <CategoryForm
             projectId={projectId}
+            assignedWorkers={workers.filter(worker => (categoryWorkerAssignments[categoryModal.id] ?? []).includes(worker.id))}
             projectCategories={categoriesForDisplay}
             category={{
               ...categoryModal,
+              weatherSensitive: categoriesForDisplay.find(c => c.id === categoryModal.id)?.weatherSensitive,
               materialAssignments:
                 categoriesForDisplay.find((c) => c.id === categoryModal.id)
                   ?.materialAssignments ?? [],
@@ -5029,6 +5297,7 @@ export function GanttChartView({
         {taskModal && (
           <SubtaskForm
             projectId={projectId}
+            assignedWorkers={workers.filter(worker => (taskWorkerAssignments[taskModal.id] ?? []).includes(worker.id))}
             projectCategories={categoriesForDisplay}
             categoryId={taskModal.categoryId}
             task={taskModal}

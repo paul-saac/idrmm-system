@@ -93,6 +93,8 @@ export type CostTask = {
    * still an ordinary task otherwise (its own cost/category/
    * predecessor), not a separate concept. */
   isMilestone: boolean;
+  /** Advisory planning flag; never automatically changes dates or risk. */
+  weatherSensitive?: boolean;
   /** Scheduling priority (see 0035_estimate_task_priority_and_
    * assignments.sql) — deliberately separate from `weight` above, which
    * is a cost-distribution % used throughout the EVM/progress
@@ -148,6 +150,8 @@ export type CostCategory = {
    * on the Gantt chart, like a task's own isMilestone. Ignored once it
    * has tasks. See 0072_estimate_category_milestone.sql. */
   isMilestone: boolean;
+  /** Advisory planning flag; never automatically changes dates or risk. */
+  weatherSensitive?: boolean;
   predecessorCategoryId?: number | null;
   predecessorTaskId?: number | null;
   predecessors?: DependencyRef[];
@@ -460,6 +464,7 @@ export async function getCostEstimate(projectId: number, strict = false): Promis
       predecessors: dependenciesByRow.get(`task:${row.id}`) ?? [],
       predecessorCategoryId: row.predecessor_category_id ?? null,
       isMilestone: row.is_milestone ?? false,
+      weatherSensitive: !row.is_milestone && (row.weather_sensitive ?? false),
       priority: toTaskPriority(row.priority),
       // Computed from saved progress entries (see lib/task-progress/
       // calculate.ts), never elapsed time or the stored percent_complete
@@ -521,6 +526,7 @@ export async function getCostEstimate(projectId: number, strict = false): Promis
       priority: toTaskPriority(row.priority),
       // Undefined until 0072 has run — then just not a milestone.
       isMilestone: row.is_milestone ?? false,
+      weatherSensitive: !row.is_milestone && (row.weather_sensitive ?? false),
       predecessorCategoryId: row.predecessor_category_id ?? null,
       predecessorTaskId: row.predecessor_task_id ?? null,
       predecessors: dependenciesByRow.get(`category:${row.id}`) ?? [],

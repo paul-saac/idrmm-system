@@ -18,6 +18,8 @@ export function shiftScheduleDate(value: string, days: number) {
 }
 
 export type ScheduleDateChange = {
+  /** Preview-only descendants. The server recalculates these from current links. */
+  automatic?: boolean;
   kind: "category" | "task";
   id: number;
   start: string;

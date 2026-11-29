@@ -61,6 +61,7 @@ export function PortalSidebar({ basePath }: { basePath: PortalBasePath }) {
     // instead, per an earlier explicit choice — now aligned per a later
     // explicit request instead.
     <aside
+      data-portal-navigation
       onMouseEnter={() => setCollapsed(false)}
       onMouseLeave={() => setCollapsed(true)}
       // border-black/20 — its own black a shade darker along the edge, so
@@ -97,6 +98,7 @@ export function PortalSidebar({ basePath }: { basePath: PortalBasePath }) {
               key={href}
               href={href}
               prefetch
+              aria-current={active ? "page" : undefined}
               title={collapsed ? label : undefined}
               className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition ${
                 collapsed ? "justify-center px-0" : ""

@@ -2,6 +2,7 @@ import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { getCostEstimate } from "@/lib/cost-estimate/data";
 import { buildInsightContext } from "./context";
+import { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
 
 const MAX_ROWS = 1000;
 function rows<T>(result: { data: T[] | null; error: unknown }): T[] {
@@ -15,11 +16,13 @@ function rows<T>(result: { data: T[] | null; error: unknown }): T[] {
 /** Called only after project authorization; all reads use the caller's RLS session. */
 export async function loadInsightContext(projectId: number) {
   const client = await createClient();
-  const [projectResult, estimate] = await Promise.all([
+  const [projectResult, estimate, baselineResult] = await Promise.all([
     client.from("projects").select("id,project_name,start_date,target_end_date,actual_end_date,allocated_budget,archived_at,working_days,holidays").eq("id",projectId).maybeSingle(),
     getCostEstimate(projectId, true),
+    listScheduleBaselines(projectId),
   ]);
   if (projectResult.error || !projectResult.data) throw new Error("This project is unavailable or you no longer have access.");
+  if (baselineResult.error) throw new Error(baselineResult.error);
   const taskIds = estimate.categories.flatMap(category => category.tasks.map(task => task.id));
   const categoryIds = estimate.categories.filter(category => !category.tasks.length).map(category => category.id);
   if (taskIds.length + categoryIds.length >= MAX_ROWS) throw new Error("This project has too many work items for one AI review.");
@@ -49,6 +52,7 @@ export async function loadInsightContext(projectId: number) {
   const fieldWorkers = new Set(rows(workerResult).filter(row => row.category === "skilled" || row.employment_type === "subcontractor").map(row => row.id));
   const equipmentNames = new Map(rows(equipmentResult).map(row => [row.id,row.name]));
   return buildInsightContext({
+    baselines: baselineResult.baselines ?? [],
     project:projectResult.data,
     estimate,
     logs,

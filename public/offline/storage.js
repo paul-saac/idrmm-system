@@ -1,3 +1,4 @@
+import { offlineStockLimits, offlineStockError } from "./material-stock.js";
 // Shared by the browser-only workspace and the signed-in Next.js application.
 // Store data, never passwords/access tokens or authenticated HTML responses.
 const DATABASE = "idrmm-offline-v1";
@@ -92,12 +93,14 @@ export async function queueOfflineLog(project, item, workDate, input, expectedVe
   if (workDate < (project.availableFrom ?? project.workDate) || workDate > manilaDate()) throw new Error("Choose a work date between the download date and today.");
   const queued = { id: crypto.randomUUID(), ownerId: project.ownerId, projectId: project.projectId ?? project.id,
     kind: item.kind, itemId: item.id, workDate, capturedAt: new Date().toISOString(), expectedVersion, input: structuredClone(input), status: "pending", attempted: false };
-  let duplicate = false;
+  let duplicate = false, stockError = null;
   await transaction(["outbox", "drafts"], true, tx => {
     const request = tx.objectStore("outbox").getAll();
     request.onsuccess = () => {
       duplicate = request.result.some(row => row.ownerId === queued.ownerId && row.projectId === queued.projectId && row.kind === queued.kind && row.itemId === queued.itemId && row.workDate === queued.workDate && row.status !== "synced" && !(row.id === replacesId && row.status === "needs-review"));
       if (duplicate) return;
+      stockError = offlineStockError(offlineStockLimits(project, request.result, item.key, workDate), input);
+      if (stockError) return;
       if (replacesId) {
         const old = request.result.find(row => row.id === replacesId && row.status === "needs-review" && row.ownerId === queued.ownerId && row.projectId === queued.projectId && row.kind === queued.kind && row.itemId === queued.itemId && row.workDate === queued.workDate);
         if (!old) { duplicate = true; return; }
@@ -108,6 +111,7 @@ export async function queueOfflineLog(project, item, workDate, input, expectedVe
     };
   });
   if (duplicate) throw new Error("A saved entry for this task and date is already awaiting synchronization. Review it in Saved entries.");
+  if (stockError) throw new Error(stockError);
   changed();
   return queued;
 }

@@ -32,7 +32,7 @@ test('non-working shading stays below date headers and is rendered only in Day v
  });
  const props={dates:[date('2026-11-29')],columnWidth:60,height:34,header:false,viewMode:'Day',workingDays:[1,2,3,4,5,6],holidays:[],events:[]};
  const body=layer.GanttNonWorkingLayer(props),header=layer.GanttNonWorkingLayer({...props,header:true,height:50});
- assert.equal(body.props.children[0].props.children[0].props.fill,'rgba(113,113,122,0.08)');
- assert.equal(header.props.children[0].props.children[0].props.fill,'transparent');
+ assert.equal(body.props.children[0].props.children.props.fill,'rgba(113,113,122,0.08)');
+ assert.equal(header.props.children[0].props.children.props.fill,'transparent');
  for(const viewMode of ['Month','Year','Week'])assert.equal(layer.GanttNonWorkingLayer({...props,viewMode}),null);
 });

@@ -3,14 +3,14 @@
 import { createClient } from "@/lib/supabase/server";
 import { requireProjectPlanningAccess } from "@/lib/auth/project-access";
 import { revalidateProjectPaths } from "@/lib/projects/revalidate";
-import { recordGanttCheckpoint } from "./undo-redo";
 import { isScheduleDate, type ScheduleDateChange } from "./schedule-dates";
+import { linkedScheduleChanges, type ScheduleContext } from "./linked-schedules";
 
 export async function moveSelectedSchedules(projectId: number, changes: ScheduleDateChange[]) {
   try {
-    const profile = await requireProjectPlanningAccess(projectId);
-    if (!profile) return { error: "You do not have permission to edit this project." };
-    if (!Array.isArray(changes) || changes.length === 0 || changes.length > 1000) return { error: "Select between 1 and 1,000 schedule rows." };
+    if (!await requireProjectPlanningAccess(projectId)) return { error: "You do not have permission to edit this project." };
+    if (!Array.isArray(changes) || changes.length === 0 || changes.length > 10000
+      || changes.filter(change => change && !change.automatic).length > 1000) return { error: "Select between 1 and 1,000 schedule rows." };
     const keys = new Set<string>();
     for (const change of changes) {
       if (!change || !["category", "task"].includes(change.kind) || !Number.isSafeInteger(change.id) || change.id <= 0
@@ -22,14 +22,22 @@ export async function moveSelectedSchedules(projectId: number, changes: Schedule
       keys.add(key);
     }
     const client = await createClient();
-    const { error } = await client.rpc("move_selected_schedules", { p_project_id: projectId, p_changes: changes });
+    const { data, error: contextError } = await client.rpc("linked_schedule_context", { p_project_id: projectId });
+    if (contextError || !data) return { error: contextError?.code === "PGRST202"
+      ? "Linked scheduling needs migration 0155_linked_schedule_rescheduling.sql. Apply it in Supabase and retry."
+      : "Could not read the linked schedule. Please retry." };
+    const snapshot = data as { context: ScheduleContext; version: string };
+    // Automatic rows sent by the preview are never trusted as user edits.
+    let expanded: ScheduleDateChange[];
+    try { expanded = linkedScheduleChanges(snapshot.context, changes.filter(change => !change.automatic)); }
+    catch (error) { return { error: error instanceof Error ? error.message : "Could not calculate the linked schedule." }; }
+    const { error } = await client.rpc("apply_linked_schedule_changes", { p_project_id: projectId, p_version: snapshot.version, p_changes: expanded });
     if (error) {
-      if (["PGRST202", "42883"].includes(error.code)) return { error: "Group dragging needs migration 0109_gantt_group_schedule_move.sql. Apply it in Supabase and retry." };
+      if (["PGRST202", "42883"].includes(error.code)) return { error: "Linked scheduling needs migration 0155_linked_schedule_rescheduling.sql. Apply it in Supabase and retry." };
       return { error: ["22023", "40001", "42501", "55000"].includes(error.code) ? error.message : "Could not move the selected schedules. Please retry." };
     }
-    await recordGanttCheckpoint(client, projectId, profile.id);
     revalidateProjectPaths(projectId);
-    return { success: true };
+    return { success: true, changes: expanded };
   } catch {
     return { error: "Could not move the selected schedules. Please retry." };
   }

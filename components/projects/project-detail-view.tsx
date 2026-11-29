@@ -1,7 +1,8 @@
 "use client";
 
-import { IncidentRecordsProvider } from "./progress/incident-records-context";
+import { IncidentRecordsProvider, useIncidentRecords } from "./progress/incident-records-context";
 import type { Incident } from "@/lib/incidents/model";
+import type { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
 import { ProgressLogSyncProvider, useProgressLogSync } from "./progress/progress-log-sync";
 import { SheetsSection } from "@/components/projects/sheets/sheets-section";
 import type { listSheets } from "@/lib/sheets/actions";
@@ -19,6 +20,7 @@ import { usePortal } from "@/components/portal/portal-context";
 import { ProjectAccessProvider, useProjectCanEdit } from "@/components/projects/project-access-context";
 import { updateProject } from "@/lib/projects/actions";
 import { projectEditPreview } from "@/lib/projects/edit-preview";
+import { projectScheduleInputError } from "@/lib/projects/schedule-input";
 import { EditProjectForm } from "@/components/projects/edit-project-form";
 import { RequestSyncProvider, useRequestSync } from "@/components/projects/request-sync-context";
 import { ProjectHeader } from "@/components/projects/project-header";
@@ -224,6 +226,8 @@ function LiveProjectDetailView(serverProps: Parameters<typeof ProjectDetailConte
   async function saveProject(data: FormData): Promise<ProjectActionState> {
     if (saveLock.current) return { error: "Project changes are still saving. Please try again shortly." };
     const next = projectEditPreview(project, data, [...props.projectManagers, ...props.foremen]);
+    const scheduleError = projectScheduleInputError(next.startDate, next.targetEndDate);
+    if (scheduleError) return { error: scheduleError };
     if (!next.name || !next.projectManagerId || !next.foremanId) return { error: "Project name, Project Manager and Foreman are required." };
     saveLock.current = true;
     setSaving(true);
@@ -279,6 +283,7 @@ function ProjectDetailContent({
   recentEquipmentCosts,
   ganttCanUndo,
   ganttCanRedo,
+  scheduleBaselines,
   workers,
   workerAssignments,
   memberGroups,
@@ -331,6 +336,7 @@ function ProjectDetailContent({
    * fetched alongside costEstimate/progress in page.tsx. */
   ganttCanUndo: boolean;
   ganttCanRedo: boolean;
+  scheduleBaselines: Awaited<ReturnType<typeof listScheduleBaselines>>;
   /** The company Team (the Team page) + each task's current
    * assignments from it — see lib/workers/data.ts, fetched alongside
    * costEstimate/progress in page.tsx. */
@@ -364,13 +370,17 @@ function ProjectDetailContent({
   equipmentTracking?: EquipmentTracking | null;
 }) {
   const costEstimate = useEstimateSync()!.estimate;
+  const [baselineUpdate, setBaselineUpdate] = useState<{ source: typeof scheduleBaselines; value: typeof scheduleBaselines } | null>(null);
+  const liveBaselines = baselineUpdate?.source === scheduleBaselines ? baselineUpdate.value : scheduleBaselines;
   // Reading the initial tab/sub-tab from the URL lets a link *into* this
   // page (e.g. a Daily Log detail page's back button) land on the exact
   // tab it came from, instead of always resetting to Overview — this is
   // tab clicks also update this URL so reloads retain the selected workspace.
   const searchParams = useSearchParams();
+  const incidentRecords = useIncidentRecords();
   const incidentParam = searchParams.get("incident");
   const incidentId = incidentParam && Number.isSafeInteger(Number(incidentParam)) && Number(incidentParam) > 0 ? Number(incidentParam) : null;
+  const linkedIncident = incidentRecords?.items.find(incident => incident.id === incidentId);
   function closeIncident() {
     const url = new URL(window.location.href);
     url.searchParams.delete("incident");
@@ -719,9 +729,9 @@ function ProjectDetailContent({
     // this area, not against the page itself, which it would otherwise
     // stretch past the screen: invisibly (no scrollbars), but enough for a
     // scroll to slide the whole app up, a blank strip under it.
-    <div ref={pageScrollRef} className="relative flex-1 overflow-y-auto bg-zinc-200/28">
-      <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-8 py-5">
-        <nav className="flex items-center gap-1.5 text-base">
+    <div ref={pageScrollRef} className="project-workspace relative min-w-0 flex-1 overflow-y-auto bg-zinc-200/28">
+      <header className="portal-page-header flex items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 py-4 sm:px-8 sm:py-5">
+        <nav className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm sm:text-base">
           <Link
             href={`${basePath}/projects`}
             className="text-zinc-500 transition hover:text-zinc-900"
@@ -742,31 +752,23 @@ function ProjectDetailContent({
             {project.archiveReason && <p className="mt-1 text-xs text-zinc-500">Reason: {project.archiveReason}</p>}
           </div>
         ) : !canEditProject && <div role="status" className="border-b border-zinc-200 bg-zinc-50 px-8 py-2 text-xs text-zinc-500">View-only project access</div>}
-        {/* Project workspace header above the sticky navigation. */}
+        {/* Project workspace header and navigation scroll with the page. */}
         <ProjectHeader
           project={project}
+          savingProject={savingProject}
+          baselines={liveBaselines.baselines ?? []}
           categories={costEstimate.categories}
           taskRecords={taskProgressToday}
           categoryRecords={categoryProgressToday}
+          materialStocks={currentMaterialStocks}
           workers={workers}
           workerAssignments={workerAssignments}
           onEdit={isAdmin && canEditProject && !project.archivedAt && !savingProject ? () => setEditOpen(true) : undefined}
           onArchive={isAdmin && (project.archivedAt || project.status === "completed") ? () => setArchiveProjectConfirmOpen(true) : undefined}
         />
 
-        {/* Pinned so the main tabs stay reachable while everything below
-            (the active sub-tabs row included) scrolls underneath —
-            switching pages no longer requires scrolling back up. pt-3
-            keeps it from sitting flush against the very top edge once
-            stuck (padding, not margin — a margin on the child here would
-            collapse away and leave no gap once actually stuck). Same
-            white bg as the block above so the two read as one continuous
-            header; the line along its bottom is an inset shadow so the
-            open tab's underline covers its stretch of it (as on Team).
-            z-20 is well below the Modal (native <dialog>, browser top
-            layer) so Edit Project etc. are unaffected. */}
-        <div className="sticky top-0 z-20 bg-white pt-3 shadow-[inset_0_-1px_0_var(--color-zinc-200)]">
-          <div role="tablist" aria-label="Project workspace" className="relative flex gap-10 px-8">
+        <div className="bg-white pt-3 shadow-[inset_0_-1px_0_var(--color-zinc-200)]">
+          <div role="tablist" aria-label="Project workspace" className="relative flex gap-6 overflow-x-auto px-4 sm:gap-10 sm:px-8">
             {MAIN_TABS.map((tab) => (
               <button
                 key={tab.value}
@@ -777,7 +779,7 @@ function ProjectDetailContent({
                 aria-selected={activeTab === tab.value}
                 type="button"
                 onClick={() => selectWorkspaceTab(tab.value)}
-                className={`cursor-pointer border-b-2 border-transparent pb-2 text-xs font-medium transition ${activeTab === tab.value
+                className={`min-h-11 shrink-0 cursor-pointer border-b-2 border-transparent pb-2 text-xs font-medium transition sm:min-h-0 ${activeTab === tab.value
                   ? "text-zinc-900"
                   : "text-zinc-400 hover:text-zinc-900"
                   }`}
@@ -793,7 +795,7 @@ function ProjectDetailContent({
           </div>
         </div>
 
-        <div className="px-8 pb-8">
+        <div className="px-3 pb-6 sm:px-8 sm:pb-8">
         {/* Overview no longer has its own sub-tab pills (Project
             Overview/Cost Estimate/Gantt Chart all merged into this one
             page) or a toolbar row — the Gantt Chart's own toolbar was
@@ -821,6 +823,7 @@ function ProjectDetailContent({
             />
             <MaterialPurchasesView
               projectId={project.id}
+              categories={costEstimate.categories}
               usage={recentMaterialUsage}
               initialPurchases={materialPurchases}
               onStocksChange={setLiveStocks}
@@ -998,6 +1001,8 @@ function ProjectDetailContent({
               holidays={project.holidays}
               canUndo={ganttCanUndo}
               canRedo={ganttCanRedo}
+              initialBaselines={liveBaselines}
+              onBaselinesChange={baselines => setBaselineUpdate({ source: scheduleBaselines, value: { baselines } })}
               importHistoryRevision={importHistoryRevision}
               workers={workers}
               workerAssignments={workerAssignments}
@@ -1066,7 +1071,9 @@ function ProjectDetailContent({
         overrideHistory={overrideHistory}
         onClose={() => setEquipmentProgressTarget(null)}
       />
-      <IncidentDetailModal projectId={project.id} projectName={project.name} id={incidentId} onClose={closeIncident} />
+      <IncidentDetailModal projectId={project.id} projectName={project.name} id={incidentId}
+        result={linkedIncident ? { incident: linkedIncident, evidence: linkedIncident.attachments.map(file => ({...file, url: file.url ?? null})) } : undefined}
+        onClose={closeIncident} />
 
       {isAdmin && (
         <>
@@ -1079,7 +1086,7 @@ function ProjectDetailContent({
               key={project.id}
               onSave={onSaveProject ? (data) => {
                 const result = onSaveProject(data);
-                if (String(data.get("projectName") ?? "").trim() && data.get("projectManagerId") && data.get("foremanId")) setEditOpen(false);
+                if (String(data.get("projectName") ?? "").trim() && data.get("projectManagerId") && data.get("foremanId") && !projectScheduleInputError(String(data.get("startDate") ?? ""), String(data.get("targetEndDate") ?? "") || null)) setEditOpen(false);
                 return result;
               } : undefined}
               project={project}

@@ -1,3 +1,4 @@
+import { projectCoordinateInput } from "./location";
 import type { ProjectRow } from "./data";
 import type { AccountRow } from "@/lib/accounts/data";
 
@@ -11,7 +12,13 @@ export function projectEditPreview(project: ProjectRow, data: FormData, people: 
   const projectManagerId = text("projectManagerId");
   const foremanId = text("foremanId");
   const budget = text("allocatedBudget");
+  const pin = projectCoordinateInput(data);
   return { ...project, name: text("projectName"), location: text("location") || null,
+    ...(data.has("locationCityId") ? { locationCityId: pin.cityId ?? null } : {}),
+    ...(pin.provided && !pin.error ? {
+      locationLatitude: pin.coordinates?.latitude ?? null,
+      locationLongitude: pin.coordinates?.longitude ?? null,
+    } : {}),
     startDate: text("startDate") || null, targetEndDate: text("targetEndDate") || null,
     actualEndDate: text("actualEndDate") || null,
     allocatedBudget: budget && Number.isFinite(Number(budget)) ? Number(budget) : null,

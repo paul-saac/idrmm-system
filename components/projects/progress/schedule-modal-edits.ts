@@ -8,6 +8,7 @@ export type ScheduleModalEdit = {
   successors?: string[];
   name?: string;
   isMilestone?: boolean;
+  weatherSensitive?: boolean;
   /** Undefined means this form does not expose the relationship. */
   successorId?: number | null;
   successorKind?: "category" | "task";
@@ -26,6 +27,7 @@ export function scheduleModalEdit(kind: ScheduleModalEdit["kind"], id: number, f
   const previous = /^(category|task):([1-9][0-9]*)$/.exec(String(form.get("previousSuccessorRowKey") ?? ""));
   return {
     kind, id,
+    ...(form.has("weatherSensitiveField") ? { weatherSensitive: form.get("isMilestone") !== "on" && form.get("weatherSensitive") === "on" } : {}),
     ...(form.has("dependenciesField") ? { predecessors: JSON.parse(String(form.get("predecessorRowKeys") ?? "[]")),
       successors: JSON.parse(String(form.get("successorRowKeys") ?? "[]")) } : {}),
     ...(form.has("previousSuccessorRowKey") ? { previousSuccessorId: previous ? Number(previous[2]) : null,
@@ -62,12 +64,14 @@ export function applyScheduleModalEdits(categories: CostCategory[], edits: reado
     ? applyDependencySelection(current, edit, edit.predecessors, edit.successors ?? []) : current).map(category => {
     let next = dependency(category, "category", edit);
     if (edit.kind === "category" && category.id === edit.id) next = { ...next,
+        ...(edit.weatherSensitive !== undefined ? { weatherSensitive: edit.weatherSensitive } : {}),
         ...(edit.name !== undefined ? { name: edit.name } : {}),
         ...(edit.isMilestone !== undefined ? { isMilestone: edit.isMilestone } : {}),
     };
     return { ...next, tasks: next.tasks.map(task => {
       let updated = dependency(task, "task", edit);
       if (edit.kind === "task" && task.id === edit.id && edit.isMilestone !== undefined) updated = { ...updated, isMilestone: edit.isMilestone };
+      if (edit.kind === "task" && task.id === edit.id && edit.weatherSensitive !== undefined) updated = { ...updated, weatherSensitive: edit.weatherSensitive };
       return updated;
     }) };
   }), categories);
@@ -77,10 +81,12 @@ function sameModalFields(left: CostCategory[], right: CostCategory[]) {
   return left.every((category, index) => {
     const next = right[index];
     return category.name === next.name && category.isMilestone === next.isMilestone &&
+      !!category.weatherSensitive === !!next.weatherSensitive &&
       JSON.stringify(rowPredecessors(category).map(dependencyKey).sort()) === JSON.stringify(rowPredecessors(next).map(dependencyKey).sort()) &&
       (category.predecessorCategoryId ?? null) === (next.predecessorCategoryId ?? null) &&
       (category.predecessorTaskId ?? null) === (next.predecessorTaskId ?? null) &&
       category.tasks.every((task, taskIndex) => task.isMilestone === next.tasks[taskIndex].isMilestone &&
+        !!task.weatherSensitive === !!next.tasks[taskIndex].weatherSensitive &&
         JSON.stringify(rowPredecessors(task).map(dependencyKey).sort()) === JSON.stringify(rowPredecessors(next.tasks[taskIndex]).map(dependencyKey).sort()) &&
         (task.predecessorTaskId ?? null) === (next.tasks[taskIndex].predecessorTaskId ?? null) &&
         (task.predecessorCategoryId ?? null) === (next.tasks[taskIndex].predecessorCategoryId ?? null));

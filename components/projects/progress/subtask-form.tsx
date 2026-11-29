@@ -4,9 +4,9 @@ import { RequiredMark } from "@/components/ui/required-mark";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ModalFooter } from "@/components/ui/modal";
 
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import {
   createTask,
   updateSubtask,
@@ -14,6 +14,9 @@ import {
 } from "@/lib/cost-estimate/actions";
 import type { CostCategory, TaskMaterialAssignment } from "@/lib/cost-estimate/data";
 import { TaskDependenciesFields } from "@/components/projects/progress/task-dependencies-fields";
+import { TaskWeatherFields } from "./task-weather-fields";
+import { AssignedWorkforceTable } from "./assigned-workforce-table";
+import type { Worker } from "@/lib/workers/data";
 
 const initialState: CostEstimateActionState = {};
 
@@ -62,7 +65,7 @@ export function SubtaskForm({
   task,
   siblingTasks,
   projectCategories,
-  onViewMaterials,
+  assignedWorkers = [],
   onRequestDelete,
   onSuccess,
   onSave,
@@ -75,6 +78,7 @@ export function SubtaskForm({
     id: number;
     name: string;
     isMilestone: boolean;
+    weatherSensitive?: boolean;
     /** Read-only here — shown as a quick preview list under Assigned
      * Resources; See All is what actually edits this list, over in the
      * Material Breakdown modal. */
@@ -82,6 +86,7 @@ export function SubtaskForm({
   };
   siblingTasks: { id: number; name: string; predecessorTaskId: number | null }[];
   projectCategories?: CostCategory[];
+  assignedWorkers?: Worker[];
   /** Closes this modal and opens the Material Breakdown modal with this
    * task's own row highlighted — undefined in create mode (nothing to
    * highlight yet), same "edit mode only" gating Delete already uses. */
@@ -92,7 +97,6 @@ export function SubtaskForm({
   onSave?: (form: FormData) => void;
 }) {
   const isEdit = task !== undefined;
-  const [milestone, setMilestone] = useState(task?.isMilestone ?? false);
   const boundAction = isEdit
     ? updateSubtask.bind(null, task.id, projectId)
     : createTask.bind(null, projectId);
@@ -153,32 +157,7 @@ export function SubtaskForm({
           </div>
         )}
 
-        <div className="flex items-center gap-2">
-          <span className="relative flex size-4 shrink-0">
-            <input
-              id={`${formId}-isMilestone`}
-              name="isMilestone"
-              type="checkbox"
-              checked={milestone}
-              onChange={event => {
-                const checked = event.target.checked;
-                setMilestone(checked);
-
-              }}
-              className="peer size-4 cursor-pointer appearance-none rounded-sm border border-zinc-300 bg-zinc-100 transition checked:border-zinc-900 checked:bg-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-300 focus-visible:outline-none"
-            />
-            <Check
-              strokeWidth={3}
-              className="pointer-events-none absolute inset-0 m-auto size-3 text-white opacity-0 peer-checked:opacity-100"
-            />
-          </span>
-          <label
-            htmlFor={`${formId}-isMilestone`}
-            className="cursor-pointer text-sm font-medium text-zinc-900"
-          >
-            Milestone
-          </label>
-        </div>
+        <TaskWeatherFields id={formId} isMilestone={task?.isMilestone} weatherSensitive={task?.weatherSensitive} />
 
         {isEdit ? <TaskDependenciesFields id={formId} source={{ kind: "task", id: task.id }} categories={projectCategories ?? []} /> : <div className="flex flex-col gap-1.5">
           <label
@@ -213,15 +192,6 @@ export function SubtaskForm({
               <h3 className="text-sm font-medium text-zinc-900">
                 Assigned Resources
               </h3>
-              {onViewMaterials && (
-                <button
-                  type="button"
-                  onClick={onViewMaterials}
-                  className="cursor-pointer text-xs font-medium text-zinc-500 transition hover:text-zinc-900"
-                >
-                  See All
-                </button>
-              )}
             </div>
             {task.materialAssignments.length === 0 ? (
               <EmptyState compact className="py-3">
@@ -268,6 +238,7 @@ export function SubtaskForm({
                 </table>
               </div>
             )}
+            <AssignedWorkforceTable workers={assignedWorkers} />
           </div>
         )}
       </form>

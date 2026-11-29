@@ -1,3 +1,4 @@
+import { offlineStockLimits, stockKey } from "./material-stock.js";
 import { activeOfflineOwner, localAll, localGet, localPut, localDelete, draftKey, manilaDate,
   offlineEntryState, queueOfflineLog, synchronizeOfflineLogs, subscribeOffline, prepareOfflineProject,
   lockOfflineWorkspace, queueOfflineIncident } from "/offline/storage.js";
@@ -5,7 +6,7 @@ import { activeOfflineOwner, localAll, localGet, localPut, localDelete, draftKey
 const $ = id => document.getElementById(id);
 const blank = () => ({ quantityCompletedToday: 0, costs: { labor: 0, material: 0, equipment: 0, other: 0 }, attendance: [], materialsUsed: [], unplannedMaterials: [], equipmentCostsUsed: [], unplannedEquipmentCosts: [], otherCostsUsed: [], unplannedOtherCosts: [] });
 let projects = [], project, item, state, formInput, reviewId, pendingDraft = Promise.resolve(), blocked = false, rendering = false;
-let loadingItem = false;
+let loadingItem = false, materialLimits = [], materialOnHand = [];
 const peso = value => `₱${Number(value || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
 const prettyDate = date => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 function element(tag, attributes = {}, text) {
@@ -151,13 +152,13 @@ function openMaterialPicker() {
     list.replaceChildren();
     const excluded = new Set([...item.materials, ...formInput.materialsUsed, ...formInput.unplannedMaterials].map(materialKey));
     const query = search.value.trim().toLowerCase();
-    const stocks = (project.materialStocks ?? []).filter(stock => !excluded.has(materialKey(stock)) && `${stock.name} ${stock.unit}`.toLowerCase().includes(query));
+    const stocks = materialLimits.filter(stock => !excluded.has(materialKey(stock)) && `${stock.name} ${stock.unit}`.toLowerCase().includes(query));
     const table = element("table"), thead = element("thead"), headers = element("tr"), tbody = element("tbody");
     for (const name of ["Material", "Unit", "Purchased", "Used", "Stock on hand", "Status"]) headers.append(element("th", { scope: "col" }, name));
     thead.append(headers); table.append(thead);
     for (const stock of stocks) {
       const choose = () => {
-        if (blocked || loadingItem || project?.id !== projectKey || item?.key !== taskKey || stock.balance <= 0) return;
+        if (blocked || loadingItem || project?.id !== projectKey || item?.key !== taskKey || !(stock.received > 0) || stock.balance <= 0) return;
         if (![...formInput.materialsUsed, ...formInput.unplannedMaterials].some(row => materialKey(row) === materialKey(stock))) {
           formInput.unplannedMaterials.push({ name: stock.name, unit: stock.unit, quantity: 0, unitCost: stock.unitCost });
           renderForm(); scheduleDraft();
@@ -266,19 +267,23 @@ function renderForm() {
 
   const materials = section("Materials used");
   for (const name of ["materialsUsed", "unplannedMaterials"]) for (const row of formInput[name]) {
-    const container = element("div", { className: `resource ${name === "unplannedMaterials" ? "material-row" : ""}` });
+    const container = element("div", { className: `resource material-usage-row ${name === "unplannedMaterials" ? "material-row" : ""}` });
     const planned = name === "materialsUsed" || item.materials.some(r => r.name === row.name && (r.unit ?? "") === (row.unit ?? ""));
-    const stock = (project.materialStocks ?? []).find(stock => materialKey(stock) === materialKey(row));
+    const stock = materialLimits.find(stock => stockKey(stock) === materialKey(row));
     const prefilled = planned || !!stock;
-    container.append(inputField(row, "name", "Material", false, { placeholder: "Material description", readOnly: prefilled, ...(prefilled ? { tabIndex: -1 } : {}) }), inputField(row, "quantity", "Quantity", true), inputField(row, "unit", "Unit", false, { maxLength: 40, readOnly: prefilled, ...(prefilled ? { tabIndex: -1 } : {}) }));
+    container.append(inputField(row, "name", "Material", false, { placeholder: "Material description", readOnly: prefilled, ...(prefilled ? { tabIndex: -1 } : {}) }), inputField(row, "quantity", "Quantity", true, { max: String(stock?.balance ?? 0), disabled: !(stock?.received > 0 && stock.balance > 0) && !row.quantity, "data-stock-disabled": String(!(stock?.received > 0 && stock.balance > 0) && !row.quantity) }), inputField(row, "unit", "Unit", false, { maxLength: 40, readOnly: prefilled, ...(prefilled ? { tabIndex: -1 } : {}) }));
     if (name === "unplannedMaterials") container.append(inputField(row, "unitCost", "Unit cost", true, stock ? { readOnly: true, tabIndex: -1 } : {}));
     if (!planned) container.append(removeButton(formInput[name], row));
+    const balance = materialOnHand.find(saved => stockKey(saved) === materialKey(row))?.balance ?? 0;
+    const label = balance > 0 ? `Stock: ${balance} ${row.unit ?? ""}` : "Out of stock";
+    const hint = element("span", { className: "footnote stock-hint" }, !stock || !(stock.received > 0) ? "Not recorded in downloaded project stock" : stock.balance > balance ? `${label} · Limit for this log: ${stock.balance} ${stock.unit}` : label);
+    container.querySelector("label").append(hint);
     materials.append(container);
   }
   addButton(materials, "Add material", () => { openMaterialPicker(); return false; });
   costsBlock("Equipment costs", "equipmentCostsUsed", "unplannedEquipmentCosts", item.equipment);
   costsBlock("Other costs", "otherCostsUsed", "unplannedOtherCosts", item.other);
-  $("log-form").querySelectorAll("input,select,button").forEach(node => { node.disabled = blocked; });
+  $("log-form").querySelectorAll("input,select,button").forEach(node => { node.disabled = blocked || node.dataset.stockDisabled === "true"; });
   updateCostSummary();
   updateSave();
   rendering = false;
@@ -322,6 +327,9 @@ async function openItem(overrideInput, reviewing) {
   item = project.items.find(row => row.key === $("task").value);
   if (!item) { $("editor").hidden = true; return; }
   const date = $("date").value;
+  const stockEntries = await localAll("outbox");
+  materialLimits = offlineStockLimits(project, stockEntries, item.key, date);
+  materialOnHand = offlineStockLimits(project, stockEntries, null, null);
   state = await offlineEntryState(project, item, date);
   const draft = await localGet("drafts", draftKey(project.ownerId, project.projectId, item.key, date));
   const queued = (await localAll("outbox")).find(row => row.ownerId === project.ownerId && row.projectId === project.projectId && `${row.kind}-${row.itemId}` === item.key && row.workDate === date && row.status !== "synced");

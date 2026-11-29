@@ -86,6 +86,7 @@ function toOverrideLog(row: OverrideLogRow, accounts: SavedByAccounts): Override
       row.saved_by_name || (row.saved_by ? (accounts.get(row.saved_by)?.name ?? null) : null),
     savedByRole: row.saved_by ? (accounts.get(row.saved_by)?.role ?? null) : null,
     remarks: row.remarks ?? "",
+    lateEntryReason: row.late_entry_reason ?? "",
     photos: Array.isArray(row.photos) ? row.photos as ProgressPhoto[] : [],
     quantityCompleted: toNumber(row.quantity_completed),
     costs: {

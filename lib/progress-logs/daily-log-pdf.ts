@@ -10,6 +10,7 @@ export type DailyLogPdfInput = {
   workItemName: string;
   unit: string | null;
   log: OverrideLog;
+  recordedAt?: string;
   incidents: Incident[];
 };
 
@@ -105,6 +106,16 @@ export async function downloadDailyLogPdf(input: DailyLogPdfInput) {
   pdf.setDrawColor(24, 24, 27); pdf.setLineWidth(0.35);
   pdf.line(margin, y + 1, margin + width, y + 1);
   y += 7;
+
+  if (input.log.lateEntryReason) {
+    section("LATE ENTRY");
+    row("Work date", reportDate(input.log.entryDate));
+    row("Recorded on", new Date(input.recordedAt ?? input.log.createdAt).toLocaleString("en-US", {
+      timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+    }));
+    row("Reason for late entry", input.log.lateEntryReason);
+    y += 3;
+  }
 
   section("WORK PROGRESS AND COST SUMMARY");
   row("Quantity completed", `${quantity(input.log.quantityCompleted)}${input.unit ? ` ${input.unit}` : ""}`);

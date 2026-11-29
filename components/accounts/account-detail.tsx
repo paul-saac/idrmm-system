@@ -279,16 +279,6 @@ export function AccountDetail({
         <div className={`flex size-12 shrink-0 items-center justify-center rounded-[1px] text-sm font-medium ${avatarColor(name || account.email)}`}>
           {userInitial}
         </div>
-        {!active && (
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => run("access", "activate", () => setAccountsStatus([account.id], "active"))}
-            className={`${PRIMARY} shrink-0`}
-          >
-            {busy === "activate" ? "Activating..." : "Activate"}
-          </button>
-        )}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-lg font-semibold text-zinc-900">{name}</h3>
@@ -305,6 +295,16 @@ export function AccountDetail({
           <p className="truncate text-sm text-zinc-500">{account.email}</p>
         </div>
         <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-2">
+        {!active && (
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => run("access", "activate", () => setAccountsStatus([account.id], "active"))}
+            className={`${PRIMARY} shrink-0`}
+          >
+            {busy === "activate" ? "Activating..." : "Activate"}
+          </button>
+        )}
         {active && (
           <button
             type="button"

@@ -38,6 +38,8 @@ export function ProjectInsightsPanel({ projectId }: {
   </div>;
   const data = result.data;
   const schedule = data.schedule;
+  const completionReference = schedule?.referenceKind === "schedule" ? "the current scheduled completion"
+    : schedule?.referenceKind === "baseline" ? "Baseline 0 finish" : "the target completion date";
   const riskLabels = {low:"Low",medium:"Medium",high:"High",unassessed:"Not assessed",completed:"Completed"};
   const day = (value: string | null) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "Not available";
   const generated = new Date(data.generatedAt).toLocaleString("en-PH",{timeZone:"Asia/Manila",month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"});
@@ -52,10 +54,11 @@ export function ProjectInsightsPanel({ projectId }: {
       <h3 className="text-base font-semibold text-zinc-100">Delay Risk and Completion Forecast</h3>
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-5 gap-y-2">
         <dt className="text-zinc-400">Delay risk</dt><dd>{riskLabels[schedule.risk]}</dd>
-        <dt className="text-zinc-400">Official target</dt><dd>{day(schedule.targetDate)}</dd>
+        <dt className="text-zinc-400">{schedule.referenceKind === "schedule" ? "Current scheduled completion" : "Baseline 0 finish"}</dt><dd>{day(schedule.referenceKind === "schedule" ? schedule.referenceDate ?? null : schedule.baselineFinish ?? null)}</dd>
+        <dt className="text-zinc-400">Target completion</dt><dd>{day(schedule.targetDate)}</dd>
         <dt className="text-zinc-400">Forecast completion</dt><dd>{day(schedule.forecastDate)}</dd>
       </dl>
-      {schedule.forecastDate && schedule.differenceDays !== null && <p className="mt-3">{schedule.differenceDays === 0 ? "Forecast matches the official target." : `${Math.abs(schedule.differenceDays)} calendar days ${schedule.differenceDays > 0 ? "beyond" : "before"} the official target.`}</p>}
+      {schedule.forecastDate && schedule.differenceDays !== null && <p className="mt-3">{schedule.differenceDays === 0 ? `Forecast matches ${completionReference}.` : `${Math.abs(schedule.differenceDays)} calendar days ${schedule.differenceDays > 0 ? "beyond" : "before"} ${completionReference}.`}</p>}
       <p className="mt-2 text-zinc-300">{schedule.reason}</p>
       <p className="mt-2 text-xs text-zinc-400">Calculated from the records reviewed above. Forecasts do not change planned dates.</p>
     </section>}

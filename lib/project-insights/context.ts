@@ -3,6 +3,7 @@ import type { CostEstimate } from "@/lib/cost-estimate/data";
 import { computeExpectedProgress, countWorkingDays, toLocalDate, sumCosts, scheduleStatusFor } from "@/lib/task-progress/calculate";
 import { deriveProjectStatusFromProgress } from "@/lib/projects/status";
 import { assessProjectSchedule } from "@/lib/projects/schedule-assessment";
+import { latestBaselineSlot, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
 import type { InsightFact, ProjectInsightDestination } from "./types";
 
 export type InsightProject = {
@@ -18,6 +19,7 @@ export type InsightProject = {
 };
 
 export type InsightSources = {
+  baselines?: ScheduleBaseline[];
   project: InsightProject;
   estimate: CostEstimate;
   logs: { itemKey: string; entryDate: string }[];
@@ -60,11 +62,13 @@ export function buildInsightContext(source: InsightSources, now = new Date()) {
   }]));
   const assessment = assessProjectSchedule({ project: { startDate: project.start_date, targetEndDate: project.target_end_date,
     actualEndDate: project.actual_end_date, workingDays, holidays }, categories: estimate.categories,
+    baseline: latestBaselineSlot(source.baselines ?? [], 0),
     taskRecords: records("task-"), categoryRecords: records("category-"), today: asOfDate });
   const schedule = { risk: assessment.risk, reason: assessment.reason, targetDate: project.target_end_date,
+    baselineFinish: assessment.baselineFinish, referenceDate: assessment.referenceDate, referenceKind: assessment.referenceKind,
     forecastDate: assessment.forecastDate, differenceDays: assessment.differenceDays, delayedTasks: assessment.delayedTasks };
   const forecastEvidence = assessment.forecastDate
-    ? `The system-calculated completion is ${assessment.forecastDate}, compared with the official target ${project.target_end_date}: ${Math.abs(assessment.differenceDays ?? 0)} calendar days ${(assessment.differenceDays ?? 0) > 0 ? "beyond" : (assessment.differenceDays ?? 0) < 0 ? "before" : "from"} the target. Delay risk is ${assessment.risk}.`
+    ? `The system-calculated completion is ${assessment.forecastDate}, compared with the current scheduled completion ${assessment.referenceDate}: ${Math.abs(assessment.differenceDays ?? 0)} calendar days ${(assessment.differenceDays ?? 0) > 0 ? "beyond" : (assessment.differenceDays ?? 0) < 0 ? "before" : "from"} that reference. Delay risk is ${assessment.risk}.`
     : `The system cannot provide a completion forecast or delay-risk rating: ${assessment.reason}`;
   if (assessment.risk === "unassessed") add("schedule", "forecast-readiness", "Complete the records needed for forecasting", forecastEvidence,
     "Review the stated assessment limitation, confirm task dates and dependencies, and update verified daily accomplishments before relying on a forecast.");

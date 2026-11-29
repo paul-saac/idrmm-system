@@ -1,6 +1,9 @@
 import { dependencyKey, rowPredecessors, type DependencyFields } from "@/lib/cost-estimate/dependency-model";
 import type { CostCategory } from "@/lib/cost-estimate/data";
 import type { ProjectRow } from "@/lib/projects/data";
+import type { ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
+import { calculateCriticalPath } from "@/lib/cost-estimate/critical-path";
+import { scheduleContext } from "@/lib/cost-estimate/linked-schedules";
 
 type Records = Record<number, { loggedDates: readonly string[] }>;
 export type ScheduleAssessment = {
@@ -8,8 +11,20 @@ export type ScheduleAssessment = {
   reason: string;
   forecastDate: string | null;
   taskForecasts: Record<string, { forecastStartDate: string | null; firstRecordedDate: string | null; forecastDate: string; differenceDays: number }>;
+  /** Unfinished activities on binding forecast paths; virtual summary gates are omitted. */
+  forecastActivities: {
+    key: string; name: string; remainingStartDate: string; forecastDate: string;
+    predecessorKeys: string[]; finishesProject: boolean;
+  }[];
   differenceDays: number | null;
+  baselineFinish: string | null;
+  referenceDate: string | null;
+  referenceKind: "schedule";
+  baselineDifferenceDays: number | null;
+  targetDifferenceDays: number | null;
   delayedTasks: number;
+  /** Unfinished activities only; allowance is measured against CPM latest finish. */
+  taskFloat: Record<string, { totalWorkingDays: number; remainingWorkingDays: number; critical: boolean; delayed: boolean }>;
   lastRecordedDate: string | null;
   method: string;
 };
@@ -27,15 +42,27 @@ function validDate(value: string | null | undefined): value is string {
 /** Read-only, dependency-aware remaining-duration projection. Never writes dates,
  * progress, or project status. The risk bands are rules, not probabilities.
  */
-export function assessProjectSchedule({ project, categories, taskRecords, categoryRecords, today }: {
+export function assessProjectSchedule({ project, categories, taskRecords, categoryRecords, today, baseline }: {
   project: Pick<ProjectRow, "startDate" | "targetEndDate" | "actualEndDate" | "workingDays" | "holidays">;
   categories: CostCategory[]; taskRecords: Records; categoryRecords: Records; today: string;
+  /** Baseline 0 establishes the initial plan; viewing saved slots never changes the current schedule reference. */
+  baseline?: ScheduleBaseline | null;
 }): ScheduleAssessment {
-  const result: ScheduleAssessment = { risk: "unassessed", reason: "Add a project schedule and task dates.", forecastDate: null, taskForecasts: {},
-    differenceDays: null, delayedTasks: 0, lastRecordedDate: null,
+  const baselineRows = baseline?.snapshot.rows ?? [];
+  const parents = new Set(baselineRows.map(row => row.parent).filter(Boolean));
+  const baselineEnds = baselineRows.filter(row => !parents.has(row.key)).map(row => row.end).filter(validDate).sort();
+  const baselineFinish = baselineEnds.at(-1) ?? null;
+  const referenceDate = categories.flatMap(category => (category.tasks.length ? category.tasks : [category])
+    .map(row => row.plannedEndDate)).filter(validDate).sort().at(-1) ?? null;
+  const result: ScheduleAssessment = { risk: "unassessed", reason: "Add a project schedule and task dates.", forecastDate: null, taskForecasts: {}, forecastActivities: [],
+    baselineFinish, referenceDate, referenceKind: "schedule",
+    baselineDifferenceDays: null, targetDifferenceDays: null,
+    differenceDays: null, delayedTasks: 0, taskFloat: {}, lastRecordedDate: null,
     method: "Recorded progress per elapsed working day; unstarted work uses its planned duration. Finish-to-start dependencies and the project work calendar apply. Dates are estimates; the official schedule is unchanged." };
-  if (!validDate(today) || !validDate(project.startDate) || !validDate(project.targetEndDate)
-    || project.targetEndDate < project.startDate) return result;
+  if (!baseline || baseline.slot !== 0 || !baselineFinish)
+    return { ...result, reason: "Save Baseline 0 to assess schedule delays and generate a forecast." };
+  if (!validDate(today) || !validDate(project.startDate) || !referenceDate
+    || (validDate(project.targetEndDate) && project.targetEndDate < project.startDate)) return result;
   const weekdays = new Set(project.workingDays.filter(day => Number.isInteger(day) && day >= 1 && day <= 7));
   const holidays = new Set(project.holidays);
   const working = (day: number) => weekdays.has(new Date(day * DAY).getUTCDay() || 7) && !holidays.has(iso(day));
@@ -133,26 +160,34 @@ export function assessProjectSchedule({ project, categories, taskRecords, catego
     if (leaves.some(node => !node.dates.length)) return { ...result, reason: "Completion needs saved progress records for every task." };
     const finish = validDate(project.actualEndDate) && project.actualEndDate <= today ? project.actualEndDate : result.lastRecordedDate;
     return { ...result, risk: "completed", reason: "All tasks are complete based on saved progress.", forecastDate: finish,
-      differenceDays: ordinal(finish) - ordinal(project.targetEndDate),
+      differenceDays: ordinal(finish) - ordinal(referenceDate),
+      baselineDifferenceDays: ordinal(finish) - ordinal(baselineFinish),
+      targetDifferenceDays: validDate(project.targetEndDate) ? ordinal(finish) - ordinal(project.targetEndDate) : null,
       taskForecasts: taskForecasts(new Map(leaves.map(node => [node.key, node.dates.at(-1)!]))) };
   }
   if (count(result.lastRecordedDate, today) - Number(working(ordinal(result.lastRecordedDate))) > 2)
     return { ...result, reason: "Progress records are more than two working days old. Update the logs." };
+  const behindProgress = new Set<string>();
   for (const node of leaves) {
     if (node.percent >= 100 || today < node.start) continue;
     const duration = count(node.start, node.end);
-    if (!node.milestone && !duration) return { ...result, reason: "A task has no working days within its planned dates." };
     const expected = today >= node.end ? 100 : node.milestone ? 0 : Math.min(100, count(node.start, today) / duration * 100);
-    if (expected - node.percent > 5) result.delayedTasks++;
+    if (expected - node.percent > 5) { result.delayedTasks++; behindProgress.add(node.key); }
   }
   const finishes = new Map<string, string>();
   const starts = new Map<string, string>();
+  // Retain only links that actually constrain the projected start. A shorter
+  // parallel branch, or one absorbed by a later planned start, is not a driver.
+  const binding = new Map<string, string[]>();
   try {
     for (const node of order) {
       const predecessorFinish = node.dependencies.map(key => finishes.get(key)!).sort().at(-1);
       if (node.virtual) {
-        finishes.set(node.key, node.key.endsWith(":start") && predecessorFinish ? nextWorking(predecessorFinish, true)
-          : predecessorFinish ?? project.startDate); continue;
+        const startGate = node.key.endsWith(":start");
+        const date = startGate && predecessorFinish ? nextWorking(predecessorFinish, true) : predecessorFinish ?? project.startDate;
+        finishes.set(node.key, date);
+        binding.set(node.key, node.dependencies.filter(key => (startGate ? nextWorking(finishes.get(key)!, true) : finishes.get(key)!) === date));
+        continue;
       }
       const lastLog = node.dates.at(-1);
       if (node.percent >= 100) {
@@ -168,6 +203,7 @@ export function assessProjectSchedule({ project, categories, taskRecords, catego
         const date = [node.end, today, predecessorFinish ?? node.start].sort().at(-1)!;
         starts.set(node.key, date);
         finishes.set(node.key, date);
+        binding.set(node.key, node.dependencies.filter(key => finishes.get(key) === date));
       } else {
         const afterLog = lastLog === today ? nextWorking(today, true) : nextWorking(today);
         const dependencyStart = node.dependencies.map(key => key.endsWith(":start")
@@ -175,16 +211,69 @@ export function assessProjectSchedule({ project, categories, taskRecords, catego
         const start = nextWorking([node.start, afterLog, dependencyStart].sort().at(-1)!);
         starts.set(node.key, start);
         finishes.set(node.key, finishAfter(start, remainingDays));
+        binding.set(node.key, node.dependencies.filter(key => nextWorking(key.endsWith(":start")
+          ? finishes.get(key)! : nextWorking(finishes.get(key)!, true)) === start));
       }
     }
   } catch (error) {
     return { ...result, reason: error instanceof Error ? error.message : "The schedule cannot be projected reliably." };
   }
   const finish = leaves.map(node => finishes.get(node.key)!).sort().at(-1)!;
-  const difference = ordinal(finish) - ordinal(project.targetEndDate);
-  const risk = difference > 0 ? "high" : result.delayedTasks ? "medium" : "low";
-  return { ...result, risk, forecastDate: finish, differenceDays: difference, taskForecasts: taskForecasts(finishes, starts),
-    reason: risk === "high" ? "The current projection extends beyond the official target."
-      : risk === "medium" ? "Some tasks are behind; the projected finish still fits the target."
-        : "Recorded progress and remaining work fit within the target." };
+  const difference = ordinal(finish) - ordinal(referenceDate);
+  const cpm = calculateCriticalPath(scheduleContext(categories, project.workingDays, project.holidays));
+  if (cpm.error) return { ...result, reason: cpm.error };
+  // Both ends use the same work calendar. Never subtract a calendar-day delay
+  // from working-day float, or add float to an already propagated forecast.
+  const workingDifference = (from: string, to: string) => to >= from
+    ? count(from, to) - Number(working(ordinal(from)))
+    : -(count(to, from) - Number(working(ordinal(to))));
+  const exposed: Node[] = [], absorbed: Node[] = [];
+  for (const node of leaves) {
+    if (node.percent >= 100) continue;
+    const dates = cpm.dates[node.key], total = cpm.float[node.key];
+    if (!dates || !Number.isFinite(total)) return { ...result, reason: "Complete valid task dates to assess available float." };
+    const remaining = workingDifference(finishes.get(node.key)!, dates.lateFinish);
+    const critical = total === 0;
+    const delayed = behindProgress.has(node.key) || finishes.get(node.key)! > node.end;
+    result.taskFloat[node.key] = { totalWorkingDays: total, remainingWorkingDays: remaining, critical, delayed };
+    if (delayed) {
+      if (critical || remaining <= 0) exposed.push(node);
+      else absorbed.push(node);
+    }
+  }
+  const risk = difference > 0 ? "high" : exposed.length ? "medium" : "low";
+  const controlling = leaves.filter(node => finishes.get(node.key) === finish);
+  // Trace the union of all tied controlling paths, not every possible path.
+  // Completed work is historical evidence, not remaining work to perform.
+  const endpoints = new Set(controlling.filter(node => node.percent < 100).map(node => node.key));
+  const traced = new Set<string>(), pending = [...endpoints];
+  while (pending.length) {
+    const key = pending.pop()!;
+    if (traced.has(key) || nodes.get(key)!.percent >= 100) continue;
+    traced.add(key);
+    pending.push(...binding.get(key) ?? []);
+  }
+  // Collapse summary start/finish gates into their real controlling activities.
+  const visiblePredecessors = new Map<string, string[]>();
+  const forecastActivities: ScheduleAssessment["forecastActivities"] = [];
+  for (const node of order) {
+    if (!traced.has(node.key)) continue;
+    const predecessorKeys = [...new Set((binding.get(node.key) ?? []).flatMap(key => visiblePredecessors.get(key) ?? []))];
+    visiblePredecessors.set(node.key, node.virtual ? predecessorKeys : [node.key]);
+    if (!node.virtual) forecastActivities.push({ key: node.key, name: node.name,
+      remainingStartDate: starts.get(node.key)!, forecastDate: finishes.get(node.key)!, predecessorKeys,
+      finishesProject: endpoints.has(node.key) });
+  }
+  // A zero-duration finish milestone may share its predecessor's finish date.
+  // That is one serial path, not two parallel paths ending on the same day.
+  for (const activity of forecastActivities) for (const key of activity.predecessorKeys) endpoints.delete(key);
+  for (const activity of forecastActivities) activity.finishesProject = endpoints.has(activity.key);
+  const named = (rows: Node[]) => rows.slice(0, 2).map(node => `“${node.name}”`).join(", ") + (rows.length > 2 ? ` and ${rows.length - 2} more` : "");
+  return { ...result, risk, forecastDate: finish, differenceDays: difference, taskForecasts: taskForecasts(finishes, starts), forecastActivities,
+    baselineDifferenceDays: ordinal(finish) - ordinal(baselineFinish),
+    targetDifferenceDays: validDate(project.targetEndDate) ? ordinal(finish) - ordinal(project.targetEndDate) : null,
+    reason: risk === "high" ? `The dependency path ending at ${named(controlling)} projects completion beyond the current schedule.`
+      : risk === "medium" ? `Delayed work on ${named(exposed)} is critical or has exhausted its float; projected completion still fits the current schedule.`
+        : absorbed.length ? `Delayed work on ${named(absorbed)} remains within available float; projected completion fits the current schedule.`
+          : "Recorded progress and remaining work fit within the current schedule." };
 }

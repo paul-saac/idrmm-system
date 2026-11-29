@@ -115,7 +115,7 @@ body:has(.workforce-picker[open]){overflow:hidden}
 .offline-incident .incident-choice{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:400;line-height:20px}
 .offline-incident fieldset:has([name=incidentKind]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .offline-incident fieldset legend{font-size:12px;font-weight:500;margin-bottom:8px}
-.offline-incident .incident-choice input{appearance:none;margin:0;width:14px;height:14px;border:1px solid #d4d4d8;border-radius:1px;background:#fafafa;display:grid;place-content:center}
+.offline-incident .incident-choice input{appearance:none;margin:0;width:14px;height:14px;border:1px solid #d4d4d8;border-radius:0;background:#fafafa;display:grid;place-content:center}
 .offline-incident .incident-choice input:checked:after{content:"";width:8px;height:8px;background:#3b3939}
 .offline-incident .incident-period{position:absolute;right:0;bottom:0;height:40px;display:flex;align-items:center;gap:12px}
 .offline-incident label:has(.incident-period)>input{width:calc(100% - 112px)}
@@ -147,3 +147,35 @@ body:has(.workforce-picker[open]){overflow:hidden}
 .offline-incident .incident-time-label{grid-column:1 / -1}.offline-incident .incident-time-label .required-mark{margin-left:3px}
 .offline-incident fieldset:has([name=incidentKind]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @media(max-width:600px){.offline-incident fieldset:has([name=incidentKind]){grid-template-columns:1fr}}
+
+.material-usage-row{align-items:start}
+.resource .stock-hint{text-align:right}
+
+/* Keep the downloaded logging screen usable with a phone keyboard. */
+@media(max-width:600px){
+  header{flex-wrap:wrap;gap:8px;padding:12px 16px}
+  #connection{flex-wrap:wrap;justify-content:flex-end;gap:4px}
+  .intro{flex-wrap:wrap}
+  .intro>div{flex:1 1 220px}
+  #projects{grid-template-columns:minmax(0,1fr)}
+  .controls,.two-cols,.incident-two-cols{grid-template-columns:minmax(0,1fr)}
+  button{min-height:44px;touch-action:manipulation}
+  input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea{min-height:44px;font-size:16px!important}
+  .resource,.resource:not(:has(.remove)),.resource.material-row:not(:has(.remove)),.resource.material-row{position:relative;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .resource>label:first-child{grid-column:1 / -1}
+  .resource.cost-row,.resource.cost-row:not(:has(.remove)){grid-template-columns:minmax(0,1fr)}
+  .resource.material-row>label:nth-child(4){grid-column:auto}
+  .resource:has(.remove)>label:first-child{padding-right:44px}
+  .resource .remove{position:absolute;right:0;top:24px;width:36px;height:44px;min-height:44px}
+  .section-add,.workforce-close{width:44px;height:44px}
+  .section-header{gap:8px}
+  .section-header span{overflow-wrap:anywhere}
+  .hint{flex-wrap:wrap}
+  .form-footer{flex-wrap:wrap;padding-bottom:max(16px,env(safe-area-inset-bottom,0px))}
+  #draft-status{flex:1 1 160px}
+  .workforce-picker{max-height:calc(100dvh - 16px)}
+  .workforce-content{height:min(440px,calc(100dvh - 220px));max-height:65dvh;overflow:auto}
+  .offline-incident .workforce-content{height:auto;max-height:none}
+  .offline-incident .incident-choice{min-height:44px}
+  .offline-incident .incident-person .remove{top:24px}
+}

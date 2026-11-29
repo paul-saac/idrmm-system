@@ -82,6 +82,8 @@ function chartHarness(source) {
       return state[verticalSlot];
     },
     rebuilds: () => rebuilds,
+    dates: () => state.find(value => value?.viewMode && Array.isArray(value.dates)).dates,
+    bars: () => state.find(value => Array.isArray(value) && value[0]?.x1 !== undefined),
     props,
   };
 }
@@ -108,6 +110,28 @@ test("task/date edits, zoom, width, and phase expansion still refresh geometry",
   chart.render({ columnWidth: 100 });
   chart.render({ onExpanderClick() {} });
   assert.equal(chart.rebuilds(), 5);
+});
+
+test("baseline display bounds extend and reset the same live timeline without inserting or changing tasks", () => {
+  const chart = chartHarness(patchGanttScroll(original));
+  chart.render();
+  const task = chart.props.tasks[0];
+  const before = JSON.stringify(task);
+  const originalStart = chart.dates()[0].getTime();
+  const originalEnd = chart.dates().at(-1).getTime();
+  const start = new Date(2026, 0, 1).getTime(), end = new Date(2027, 3, 1).getTime();
+  chart.render({ displayRangeStart: start, displayRangeEnd: end });
+  assert.ok(chart.dates()[0].getTime() <= start);
+  assert.ok(chart.dates().at(-1).getTime() >= end);
+  assert.equal(chart.bars().length, 1);
+  assert.equal(chart.bars()[0].id, task.id);
+  assert.equal(JSON.stringify(chart.props.tasks[0]), before);
+  chart.scroll(300);
+  assert.equal(chart.rebuilds(), 2);
+  chart.render({ displayRangeStart: undefined, displayRangeEnd: undefined });
+  assert.equal(chart.dates()[0].getTime(), originalStart);
+  assert.equal(chart.dates().at(-1).getTime(), originalEnd);
+  assert.equal(chart.rebuilds(), 3);
 });
 
 test("the patch is safe to rerun and rejects unexpected dependency source", () => {
@@ -326,6 +350,25 @@ test("patched arrows expose their own endpoint IDs and geometry for cached drag 
   assert.equal(arrow.props['data-gantt-row-offset'],17);assert.equal(arrow.props['data-gantt-indent'],12);
 });
 
+test('task labels start outside long and short bars without waiting for text measurement',()=>{
+ const exports={};
+ runInNewContext(patchGanttScroll(installed)+'\nexports.renderTaskItem=TaskItem;',{
+  exports,console,require:()=>({
+   createElement:(type,props,...children)=>({type,props,children}),
+   useState:initial=>[initial,()=>{}],useRef:()=>({current:null}),useEffect(){},
+  }),
+ });
+ for(const width of [5,500]){
+  const task={id:'1',name:'Readable task name',x1:30,x2:30+width,y:0,barChildren:[]};
+  const rendered=exports.renderTaskItem({task,arrowIndent:12,taskHeight:20,rtl:false});
+  const label=rendered.children.at(-1);
+  assert.equal(label.type,'text');
+  assert.ok(label.props.x>task.x2,'label follows the bar rather than covering its fill');
+  assert.equal(label.props.className,'_3KcaM');
+  assert.equal(label.children[0],task.name);
+ }
+});
+
 
 function milestoneGeometry() {
  const exports={};
@@ -381,8 +424,19 @@ test('calendar shading renders behind today and shares exact grid/header dates a
  const renderNonWorkingDays=geometry=>{calls.push(geometry);return layer;};
  const body=exports.gridBody({tasks:[{id:'1'}],dates,columnWidth:60,svgWidth:180,rowHeight:34,todayColor:'yellow',rtl:false,viewMode:'Day',renderNonWorkingDays});
  assert.equal(calls[0].dates,dates);assert.equal(calls[0].height,34);assert.equal(calls[0].header,false);
- assert.equal(body.children[1],layer);assert.equal(body.children.at(-1).props.className,'today');
+ assert.equal(body.children[1],layer);assert.equal(body.children.at(-2).props.className,'today');
  const header=exports.calendar({dateSetup:{dates,viewMode:'Day'},viewMode:'Day',locale:'en-US',headerHeight:50,columnWidth:60,fontFamily:'sans-serif',fontSize:'12px',rtl:false,renderNonWorkingDays});
  assert.equal(calls[1].dates,dates);assert.equal(calls[1].header,true);assert.equal(calls[1].height,50);
  assert.equal(header.children[1],layer);
+});
+
+test('baseline bars paint above vertical ticks, row lines and today without changing calendar shading order',()=>{
+ const exports={},baseline={type:'baseline-bars'},shading={type:'calendar-shading'};
+ runInNewContext(patchGanttScroll(installed)+'\nexports.gridBody=GridBody;',{
+  exports,Date,console,require:()=>({createElement:(type,props,...children)=>({type,props,children})}),
+ });
+ const body=exports.gridBody({tasks:[{id:'1'}],dates:[new Date(2026,10,7),new Date(2026,10,8)],columnWidth:60,svgWidth:120,rowHeight:34,todayColor:'yellow',rtl:false,viewMode:'Day',renderNonWorkingDays:()=>shading,renderBaselineBars:()=>baseline});
+ assert.equal(body.children[1],shading);
+ assert.equal(body.children.at(-2).props.className,'today');
+ assert.equal(body.children.at(-1),baseline);
 });

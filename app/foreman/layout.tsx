@@ -31,9 +31,9 @@ export default async function ForemanLayout({
         user: { name, email: profile.email, roleLabel: roleLabel(profile.role) },
       }}
     >
-      <div className="flex h-screen overflow-hidden bg-zinc-50">
+      <div className="flex h-dvh overflow-hidden bg-zinc-50">
         <PortalSidebar basePath="/foreman" />
-        <div className="flex flex-1 flex-col overflow-hidden"><MaintenanceNotice />{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden"><MaintenanceNotice />{children}</div>
       </div>
     </PortalProvider>
   );

@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Custom checkboxes and their filled-square indicators use sharp corners. */
+input[type="checkbox"].appearance-none,
+input[type="checkbox"].peer + span[class*="peer-checked:"] {
+  border-radius: 0;
+}
+
 :root {
   --background: #ffffff;
   /* The project's "black" is a warm near-black (#3B3939), not a pure/cold
@@ -237,25 +243,27 @@ input[type="date"][data-empty="true"] {
   z-index: 5;
 }
 
-/*
- * Hides only gantt-task-react's "outside" task-name label — the one it
- * floats to the right of a bar too narrow to fit the label inside
- * (redundant with the Task column this app's own custom TaskListTable
- * already renders to the left, and reads as clutter once several
- * float at slightly different heights). The "inside" label (shown when
- * a bar IS wide enough) is left alone — that's the clean look the
- * reference demo has, and cellWidth below is sized so it applies to
- * most bars at the default zoom rather than falling back to "outside".
- *
- * `_3KcaM` is a CSS-module-generated class name (the library's own
- * `style` map: {barLabel: "_3zRJQ", barLabelOutside: "_3KcaM"}) — no
- * prop exists to suppress just this one, so this is the only way.
- * Confirmed by reading the compiled bundle directly, not assumed; if
- * this stops matching after a `gantt-task-react` version bump, re-check
- * dist/index.js's `style` map for the current barLabelOutside value.
- */
+/* Task names follow the bar at every zoom; the vendor patch positions them
+   outside even on the first render. Milestones retain their blue label below. */
 .gantt-task-react-root ._3KcaM {
-  display: none;
+  display: inline;
+  fill: var(--color-zinc-900);
+  font-size: 12px;
+  font-weight: 700;
+  text-anchor: start;
+  dominant-baseline: central;
+  translate: 6px 0;
+}
+
+/* Slightly slimmer activity bars, with unchanged date positions. */
+.gantt-task-react-root:not([data-baseline-overlay="true"]) ._KxSXS {
+  scale: 1 0.9;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.gantt-task-react-root ._KxSXS > g:first-child > rect {
+  rx: 0;
+  ry: 0;
 }
 
 /* Compact successor connectors with fine strokes and small open arrowheads. */
@@ -265,6 +273,10 @@ input[type="date"][data-empty="true"] {
 }
 .gantt-task-react-root .arrows .arrow > polygon {
   display: none;
+}
+.gantt-task-react-root[data-critical-path] .arrows [data-gantt-critical-link] > path {
+  stroke: #dc2626;
+  marker-end: var(--gantt-critical-arrow);
 }
 
 .gantt-task-react-root [data-gantt-drop="before"] {
@@ -307,25 +319,7 @@ input[type="date"][data-empty="true"] {
   font-size: 11px;
 }
 
-/*
- * A bar's own "inside" label (`_3zRJQ`, the library's barLabel — white
- * and its 14px by default): slate gray, a size down.
- */
-.gantt-task-react-root ._3zRJQ {
-  fill: var(--color-slate-600);
-  font-size: 12px;
-}
 
-/*
- * At Month zoom the bars are too short for their labels — a few fit and
- * the rest don't, which reads as clutter — so they're hidden there
- * altogether (data-zoom is the toolbar's zoom, set in
- * gantt-chart-view.tsx). A milestone's label beside its diamond (below)
- * isn't on a bar and stays.
- */
-.gantt-task-react-root[data-zoom="month"] ._3zRJQ {
-  display: none;
-}
 
 /*
  * A milestone's label ("Site ready · 23 Oct" — see milestoneLabel in
@@ -350,7 +344,7 @@ input[type="date"][data-empty="true"] {
   display: inline;
   fill: var(--color-blue-600);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 700;
   text-anchor: start;
   dominant-baseline: central;
 }
@@ -361,6 +355,39 @@ input[type="date"][data-empty="true"] {
 
 .gantt-task-react-root[data-zoom="month"] g:has(> g._RRr13) > text {
   display: inline;
+}
+
+/* Keep the comparison focused on current and saved bar positions. */
+.gantt-task-react-root[data-baseline-overlay="true"] text._3zRJQ,
+.gantt-task-react-root[data-baseline-overlay="true"] text._3KcaM,
+.gantt-task-react-root[data-baseline-overlay="true"] g:has(> g._RRr13) > text {
+  display: none;
+}
+
+/* Two compact schedule tracks in each existing row; dates and drag X stay intact. */
+.gantt-task-react-root[data-baseline-overlay="true"] ._KxSXS,
+.gantt-task-react-root[data-baseline-overlay="true"] ._RRr13,
+.gantt-task-react-root[data-baseline-overlay="true"] ._1KJ6x,
+.gantt-task-react-root[data-baseline-overlay="true"] .arrows {
+  translate: 0 -6px;
+}
+
+/* Compare schedule dates only; keep each task's base color without actual-progress fills. */
+.gantt-task-react-root[data-baseline-overlay="true"] ._KxSXS > g:first-child > rect:nth-child(2),
+.gantt-task-react-root[data-baseline-overlay="true"] ._KxSXS .handleGroup polygon,
+.gantt-task-react-root[data-baseline-overlay="true"] ._1KJ6x > rect:nth-of-type(2) {
+  display: none;
+}
+
+/* Milestones retain sharp diamond corners at every size. */
+.gantt-task-react-root ._RRr13 rect {
+  rx: 0;
+  ry: 0;
+}
+
+.gantt-task-react-root[data-baseline-overlay="true"] ._KxSXS rect {
+  rx: 0;
+  ry: 0;
 }
 
 /*
@@ -376,9 +403,8 @@ input[type="date"][data-empty="true"] {
  * rect, cut to its top half, stands in for it instead. The progress
  * rect is clipped to a 2px line centered in that band, retaining the
  * library's calculated progress width. Corners square, and each end triangle shrinks to half
- * from its own outer top corner. Its name
- * label is hidden — the band's too thin to hold it, and the task list
- * already names the phase. `_1KJ6x`/`_2RbVy`/`_2pZMF` are the library's
+ * from its own outer top corner. Its name follows the band outside.
+ * `_1KJ6x`/`_2RbVy`/`_2pZMF` are the library's
  * projectWrapper/projectBackground/projectTop (confirmed directly from
  * the compiled bundle's `styles$8` map, same as the classes above); the
  * progress rect has no class, so it's the group's second rect.
@@ -392,7 +418,28 @@ input[type="date"][data-empty="true"] {
 }
 
 .gantt-task-react-root [data-gantt-multi-selected] > text {
-  font-weight: 600;
+  font-weight: 700;
+}
+
+/* CPM uses the same stable SVG row identity as bar selection. Marking the
+   actual vendor nodes also survives its internal rerenders and zoom changes. */
+.gantt-task-react-root[data-gantt-locked="true"] [data-gantt-order-row] button:disabled {
+  opacity: 1;
+}
+.gantt-task-react-root[data-critical-path]:has([data-gantt-critical]) [data-gantt-row-id]:not([data-gantt-critical]) > :is(._KxSXS, ._RRr13, ._1KJ6x) {
+  opacity: 0.5;
+}
+.gantt-task-react-root[data-critical-path]:has([data-gantt-critical]) .arrows .arrow:not([data-gantt-critical-link]) {
+  opacity: 0.5;
+}
+.gantt-task-react-root[data-critical-path] [data-gantt-critical] rect._31ERP,
+.gantt-task-react-root[data-critical-path] [data-gantt-critical] rect._2P2B1,
+.gantt-task-react-root[data-critical-path] [data-gantt-critical] ._KxSXS > g:first-child > rect {
+  fill: #dc2626 !important;
+  stroke: #dc2626 !important;
+  stroke-width: 2px !important;
+  vector-effect: non-scaling-stroke;
+  paint-order: fill stroke;
 }
 
 .gantt-task-react-root ._1KJ6x ._2RbVy {
@@ -426,9 +473,6 @@ input[type="date"][data-empty="true"] {
   transform-origin: right top;
 }
 
-.gantt-task-react-root g:has(> g._1KJ6x) > text {
-  display: none !important;
-}
 
 /*
  * The Start/End columns' own <input type="date"> (gantt-chart-view.tsx's
@@ -923,4 +967,106 @@ dialog .empty-state-illustration {
 /* Let non-working date-header backgrounds expose their native date descriptions. */
 .gantt-task-react-root .calendar text {
   pointer-events: none;
+}
+
+/* Phone layouts share the desktop workflows and permissions. */
+@media (max-width: 639px) {
+  [data-portal-navigation] {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    width: 100%;
+    height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-right: 0;
+    border-top: 1px solid var(--color-zinc-600);
+    transition: none;
+  }
+  [data-portal-navigation] > div { display: none; }
+  [data-portal-navigation] nav {
+    flex-direction: row;
+    gap: 2px;
+    padding: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  [data-portal-navigation] nav a {
+    flex: 1 0 44px;
+    min-width: 0;
+    min-height: 48px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 2px;
+  }
+  [data-portal-navigation] nav a svg { width: 18px; height: 18px; }
+  [data-portal-navigation] nav a span {
+    max-width: 100%;
+    opacity: 1;
+    font-size: 10px;
+    line-height: 14px;
+    transition: none;
+  }
+  [data-portal-navigation] + div {
+    min-width: 0;
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+  [data-portal-navigation] + div > main { padding-inline: 16px; }
+  .portal-page-header { flex-shrink: 0; }
+  .portal-page-header h1 { font-size: 18px; }
+  .portal-page-header p { font-size: 12px; }
+  .portal-page-header button { min-height: 44px; min-width: 44px; }
+
+  [data-project-header] h1 { font-size: 21px; overflow-wrap: anywhere; }
+  [data-project-header] button,
+  [data-project-header] a { min-height: 44px; }
+  [data-project-stats] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-project-stats] > * { border-bottom: 1px solid var(--color-zinc-400); }
+  [data-project-stats] > :nth-child(odd) { border-right: 1px solid var(--color-zinc-400); }
+  [data-project-stats] > :last-child { grid-column: 1 / -1; border: 0; }
+  [data-project-stats] > :nth-last-child(2) { border-bottom: 1px solid var(--color-zinc-400); }
+  [data-project-stats] > * > :nth-child(2) { font-size: 16px; line-height: 24px; }
+
+  [data-gantt-toolbar] { row-gap: 8px; }
+  [data-gantt-toolbar] button { min-height: 44px; min-width: 44px; }
+  [data-gantt-toolbar] > div:has(> label) {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  [data-gantt-toolbar] > div:has(> button[title="View baseline details"]) {
+    width: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  [data-gantt-toolbar] label { min-height: 44px; }
+
+  .idrmm-modal { max-width: 100vw; }
+  .idrmm-modal .modal-heading { flex-wrap: wrap; padding: 12px 16px; }
+  .idrmm-modal .modal-heading-title { flex: 1 1 160px; }
+  .idrmm-modal .modal-heading-actions { margin-left: auto; max-width: 100%; }
+  .idrmm-modal .modal-heading-actions > div { min-width: 0; flex-wrap: wrap; }
+  .idrmm-modal .modal-heading h2 { font-size: 16px; }
+  .idrmm-modal .modal-footer { padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+  .idrmm-modal .modal-footer > p { flex: 1 0 100%; }
+  .idrmm-modal button { min-height: 44px; }
+  .idrmm-modal .modal-heading button,
+  .progress-log-workspace button[aria-label^="Add"],
+  .progress-log-workspace button[aria-label^="Remove"] { min-width: 44px; }
+  .idrmm-modal input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  .idrmm-modal textarea,
+  .idrmm-modal select:not([data-calendar-dropdown]) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .idrmm-modal input:has(+ button[aria-label^="Remove"]) { padding-right: 56px; }
+  .progress-log-workspace [data-progress-resource] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .progress-log-workspace [data-progress-resource] > :first-child { grid-column: 1 / -1; }
+  .progress-log-workspace [data-progress-resource="labor"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .progress-log-workspace [data-progress-resource="cost"] { grid-template-columns: minmax(0, 1fr); }
+  .progress-log-workspace [data-progress-resource] > div > div:has(> input),
+  .progress-log-workspace [data-progress-resource] > div > div.bg-zinc-100\/70 { min-height: 44px; }
 }

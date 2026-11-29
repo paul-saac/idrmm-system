@@ -229,7 +229,7 @@ export function Modal({
       // than the viewport) to center itself, sized to fit its own
       // content up to max-h-[85dvh]. rounded-lg is this app's own 5px
       // token (see globals.css), not Tailwind's default 8px.
-      className={`${VARIANT_CLASS[variant]} w-full ${SIZE_CLASS[size]} overflow-hidden p-0 backdrop:bg-zinc-900/50 open:flex open:flex-col ${
+      className={`idrmm-modal ${VARIANT_CLASS[variant]} w-full ${SIZE_CLASS[size]} overflow-hidden p-0 backdrop:bg-zinc-900/50 open:flex open:flex-col ${
         variant === "centered"
           ? aiBorder
             ? "rounded-lg ai-rainbow-modal"
@@ -247,13 +247,13 @@ export function Modal({
         }`}
       >
         <div
-          className={`flex items-center justify-between px-6 py-4 ${
+          className={`modal-heading flex shrink-0 items-center justify-between gap-3 px-6 py-4 ${
             aiBorder
               ? "border-b border-white/10 bg-zinc-900"
               : "border-b border-zinc-200"
           } ${headerClassName}`}
         >
-          <div className="flex items-center gap-1">
+          <div className="modal-heading-title flex min-w-0 items-center gap-1">
             {onBack && (
               <button
                 type="button"
@@ -284,9 +284,9 @@ export function Modal({
               </span>
             )}
             <div className="min-w-0">
-              <div className="flex items-center">
+              <div className="flex flex-wrap items-center gap-y-1">
                 <h2
-                  className={`text-lg font-semibold ${
+                  className={`break-words text-lg font-semibold ${
                     aiBorder ? "text-white" : "text-zinc-900"
                   }`}
                 >
@@ -305,7 +305,7 @@ export function Modal({
               )}
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="modal-heading-actions flex shrink-0 items-center gap-1">
             <div ref={setHeaderActionsSlot} className="flex items-center empty:hidden" />
             {menuItems && menuItems.length > 0 && (
               <>
@@ -390,7 +390,7 @@ export function Modal({
         </div>
         <div
           ref={setFooterSlot}
-          className={`flex shrink-0 items-center justify-end gap-3 px-6 py-4 empty:hidden ${
+          className={`modal-footer flex shrink-0 flex-wrap items-center justify-end gap-3 px-6 py-4 empty:hidden ${
             aiBorder ? "border-t border-white/10 bg-zinc-900" : "border-t border-zinc-200"
           }`}
         />

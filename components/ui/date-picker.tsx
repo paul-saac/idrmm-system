@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { createPortal } from "react-dom";
 
@@ -21,6 +21,14 @@ function toIso(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function calendarDate(value: string, min?: string, max?: string) {
+  let date = parseIso(value) ?? new Date();
+  const first = parseIso(min ?? ""), last = parseIso(max ?? "");
+  if (first && date < first) date = first;
+  if (last && date > last) date = last;
+  return date;
 }
 
 function displayDate(value: string) {
@@ -46,6 +54,8 @@ export function DatePicker({
   ariaLabel,
   calendarAnchor,
   onCalendarClose,
+  floating = false,
+  calendarAlign = "start",
 }: {
   name?: string;
   defaultValue?: string;
@@ -62,14 +72,44 @@ export function DatePicker({
   ariaLabel: string;
   calendarAnchor?: HTMLElement;
   onCalendarClose?: () => void;
+  /** Escape scroll-container clipping while staying inside the parent modal. */
+  floating?: boolean;
+  calendarAlign?: "start" | "end";
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const calendarRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(Boolean(calendarAnchor));
   const [internalValue, setInternalValue] = useState(defaultValue);
   const value = controlledValue ?? internalValue;
-  const initialMonth = parseIso(value) ?? new Date();
+  const initialMonth = calendarDate(value, min, max);
   const [month, setMonth] = useState(() => new Date(initialMonth.getFullYear(), initialMonth.getMonth(), 1));
+
+  useLayoutEffect(() => {
+    if (!floating || !open || calendarAnchor) return;
+    const calendar = calendarRef.current;
+    const trigger = rootRef.current?.querySelector("button");
+    if (!calendar || !trigger) return;
+    // A top-layer popover escapes the two scrolling progress columns. A body
+    // portal alone would sit behind a native modal and become noninteractive.
+    calendar.showPopover();
+    function position() {
+      if (!calendar || !trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const width = calendar.offsetWidth, height = calendar.offsetHeight;
+      const left = calendarAlign === "end" ? rect.right - width : rect.left;
+      calendar.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+      const top = rect.bottom + 4 + height <= window.innerHeight - 8 ? rect.bottom + 4 : rect.top - height - 4;
+      calendar.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    }
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [floating, open, calendarAnchor, calendarAlign]);
 
   useEffect(() => {
     if (!open) return;
@@ -81,6 +121,10 @@ export function DatePicker({
     }
     function escape(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        if (floating) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         setOpen(false);
         onCalendarClose?.();
       }
@@ -91,19 +135,19 @@ export function DatePicker({
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, calendarAnchor, onCalendarClose]);
+  }, [open, calendarAnchor, onCalendarClose, floating]);
 
   useEffect(() => {
     const form = rootRef.current?.closest("form");
     if (!form || controlledValue !== undefined) return;
     function reset() {
       setInternalValue(defaultValue);
-      const date = parseIso(defaultValue) ?? new Date();
+      const date = calendarDate(defaultValue, min, max);
       setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
     }
     form.addEventListener("reset", reset);
     return () => form.removeEventListener("reset", reset);
-  }, [controlledValue, defaultValue]);
+  }, [controlledValue, defaultValue, min, max]);
 
   const days = useMemo(() => {
     const firstWeekday = month.getDay();
@@ -122,6 +166,7 @@ export function DatePicker({
   const years = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
 
   function choose(next: string) {
+    if (next && ((min && next < min) || (max && next > max))) return;
     if (controlledValue === undefined) setInternalValue(next);
     if (inputRef.current) inputRef.current.value = next;
     onChange?.(next, inputRef.current);
@@ -149,8 +194,8 @@ export function DatePicker({
         aria-expanded={open}
         onClick={() => {
           if (!open) {
-            const selected = parseIso(value);
-            if (selected) setMonth(new Date(selected.getFullYear(), selected.getMonth(), 1));
+            const selected = calendarDate(value, min, max);
+            setMonth(new Date(selected.getFullYear(), selected.getMonth(), 1));
           }
           setOpen((current) => !current);
         }}
@@ -165,9 +210,14 @@ export function DatePicker({
 
       {open && (
         <div
+          ref={calendarRef}
           role="dialog"
           aria-label={`${ariaLabel} calendar`}
-          className={`dropdown-content-enter ${calendarAnchor ? "relative" : "absolute top-full left-0"} z-50 mt-1 w-64 rounded border border-zinc-200 bg-white text-zinc-700 shadow-lg`}
+          popover={floating && !calendarAnchor ? "auto" : undefined}
+          onToggle={event => {
+            if (floating && event.newState === "closed") { setOpen(false); onCalendarClose?.(); }
+          }}
+          className={`dropdown-content-enter ${floating && !calendarAnchor ? "fixed inset-auto m-0" : calendarAnchor ? "relative mt-1" : "absolute top-full left-0 mt-1"} z-50 ${floating ? "w-72 [--text-xs:0.75rem] [--text-sm:0.875rem]" : "w-64"} rounded border border-zinc-200 bg-white text-zinc-700 shadow-lg`}
         >
           <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2.5">
             <button
@@ -224,11 +274,11 @@ export function DatePicker({
                   disabled={disabled}
                   aria-pressed={selected}
                   onClick={() => choose(iso)}
-                  className={`h-8 cursor-pointer rounded text-xs tabular-nums transition disabled:cursor-not-allowed disabled:text-zinc-300 ${
+                  className={`${floating ? "h-9" : "h-8"} cursor-pointer rounded text-xs tabular-nums transition disabled:cursor-not-allowed disabled:text-zinc-300 ${
                     selected
                       ? "bg-zinc-900 font-semibold text-white"
                       : outside
-                        ? "text-zinc-300 hover:bg-zinc-100 hover:text-zinc-600"
+                        ? "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                         : iso === today
                           ? "bg-zinc-100 font-semibold text-zinc-900 hover:bg-zinc-200"
                           : "text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900"
@@ -242,7 +292,7 @@ export function DatePicker({
 
           <div className="flex items-center justify-between border-t border-zinc-200 px-3 py-2">
             <button type="button" onClick={() => choose("")} className="cursor-pointer text-xs font-medium text-zinc-500 transition hover:text-zinc-900">Clear</button>
-            <button type="button" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); choose(today); }} className="cursor-pointer text-xs font-medium text-zinc-700 transition hover:text-zinc-900">Today</button>
+            <button type="button" disabled={Boolean((min && today < min) || (max && today > max))} onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); choose(today); }} className="cursor-pointer text-xs font-medium text-zinc-700 transition hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300">Today</button>
           </div>
         </div>
       )}

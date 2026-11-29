@@ -7,7 +7,7 @@ import { offlineHeaders as headers } from "@/lib/offline/http";
 import type { OfflineItem, OfflineProject } from "@/lib/offline/types";
 import { listMaterialPurchases } from "@/lib/materials/purchases";
 import { listProgressMaterialUsage } from "@/lib/materials/data";
-import { computeMaterialStocks } from "@/lib/materials/purchases-model";
+import { computeMaterialStocks, materialReceipts } from "@/lib/materials/purchases-model";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -44,8 +44,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const snapshot: OfflineProject = {
       id: projectId, name: project.name, ownerId: profile.id, ownerName: `${profile.firstName} ${profile.lastName}`.trim() || profile.email || "Project member",
       preparedAt: new Date().toISOString(), workDate: date, items,
+      stockUsage: usage.map(row => ({ name: row.materialName, unit: row.unit, quantity: row.quantity, itemKey: row.itemKey, entryDate: row.entryDate })),
+      stockReceipts: purchases.flatMap(row => materialReceipts(row).map(receipt => ({ name: row.material_name, unit: row.unit, quantity: receipt.quantity, date: receipt.date }))),
       materialStocks: computeMaterialStocks(purchases, usage).map(stock => ({
-        name: stock.name, unit: stock.unit, purchased: stock.purchased, used: stock.used, balance: stock.balance,
+        name: stock.name, unit: stock.unit, purchased: stock.purchased, received: stock.received, used: stock.used, balance: stock.balance,
         status: stock.statusLabel,
         unitCost: Number(purchases.find(row => row.material_name.trim().toLowerCase() === stock.name.toLowerCase() && row.unit.toLowerCase() === stock.unit.toLowerCase())?.unit_price ?? 0),
       })),

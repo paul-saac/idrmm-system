@@ -8,6 +8,7 @@ import { getProjectById } from "@/lib/projects/data";
 import { listAccountsByRole } from "@/lib/accounts/data";
 import { getCostEstimate } from "@/lib/cost-estimate/data";
 import { getGanttUndoRedoState } from "@/lib/cost-estimate/undo-redo";
+import { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
 import {
   listWorkers,
   listAssignments,
@@ -108,6 +109,7 @@ async function ProjectDetailContent({
     equipmentTrackingResult,
     materialPurchases,
     incidentRecords,
+    scheduleBaselines,
   ] = await Promise.all([
     listAccountsByRole(["project_manager"]),
     listAccountsByRole(["foreman"]),
@@ -135,6 +137,7 @@ async function ProjectDetailContent({
     loadEquipmentTracking(projectId),
     listMaterialPurchases(projectId),
     listProjectIncidents(projectId),
+    listScheduleBaselines(projectId),
   ]);
 
   // Every material the project has, each once: planned, used, in stock.
@@ -302,6 +305,7 @@ async function ProjectDetailContent({
       recentEquipmentCosts={equipmentCosts.slice(0, 10)}
       ganttCanUndo={ganttUndoRedoState.canUndo}
       ganttCanRedo={ganttUndoRedoState.canRedo}
+      scheduleBaselines={scheduleBaselines}
       workers={workers}
       workerAssignments={workerAssignments}
       memberGroups={memberGroups}

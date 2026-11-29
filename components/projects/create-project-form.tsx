@@ -8,6 +8,7 @@ import type { AccountRow } from "@/lib/accounts/data";
 import { projectElsewhere } from "@/lib/accounts/availability";
 import { DatePicker } from "@/components/ui/date-picker";
 import { AllocatedBudgetInput } from "./allocated-budget-input";
+import { ProjectLocationField } from "./project-location-field";
 
 const initialState: ProjectActionState = {};
 
@@ -72,26 +73,17 @@ export function CreateProjectForm({
         />
       </div>
 
-      <div className="flex flex-col gap-1.5 sm:col-span-2">
-        <label htmlFor="location" className="text-sm font-medium text-zinc-900">
-          Location
-        </label>
-        <input
-          id="location"
-          name="location"
-          autoComplete="off"
-          className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
-        />
-      </div>
+      <ProjectLocationField id="location" />
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor="startDate" className="text-sm font-medium text-zinc-900">
-          Start date
+          Project start date<RequiredMark />
         </label>
         <DatePicker
           id="startDate"
           name="startDate"
-          ariaLabel="Start date"
+          ariaLabel="Project start date"
+          required
           className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
         />
       </div>
@@ -101,12 +93,12 @@ export function CreateProjectForm({
           htmlFor="targetEndDate"
           className="text-sm font-medium text-zinc-900"
         >
-          Target end date
+          Target completion date <span className="text-xs font-normal text-zinc-400">(optional)</span>
         </label>
         <DatePicker
           id="targetEndDate"
           name="targetEndDate"
-          ariaLabel="Target end date"
+          ariaLabel="Target completion date"
           className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
         />
       </div>

@@ -36,11 +36,11 @@ test('missing or stale forecasts show no invented completion date',()=>{
 test('forecasted start appears immediately above completion for unstarted tasks',()=>{
  const value=text(render('11',{'task:11':{forecastStartDate:'2026-11-05',firstRecordedDate:null,forecastDate:'2026-11-07',differenceDays:4}}));
  assert.match(value,/Forecasted Start:Nov 5, 2026Forecasted Completion:Nov 7, 2026/);
- assert.doesNotMatch(value,/First Recorded Work Date:/);
+ assert.doesNotMatch(value,/Actual Start:/);
 });
 
 test('started tasks show their first recorded work date instead of a future start',()=>{
  const value=text(render('11',{'task:11':{forecastStartDate:null,firstRecordedDate:'2026-11-02',forecastDate:'2026-11-04',differenceDays:1}}));
- assert.match(value,/First Recorded Work Date:Nov 2, 2026Forecasted Completion:Nov 4, 2026/);
+ assert.match(value,/Actual Start:Nov 2, 2026Forecasted Completion:Nov 4, 2026/);
  assert.doesNotMatch(value,/Forecasted Start:/);
 });

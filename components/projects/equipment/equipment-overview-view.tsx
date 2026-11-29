@@ -299,7 +299,7 @@ export function EquipmentOverviewView({
    * record. */
   onSeeAllRequests?: () => void;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const summary = summarizeEquipmentCost(costRecords);
   // Only said when it isn't right — spending ahead of the work, or over.
   const flagged = summary.status === "spending_ahead" || summary.status === "over_budget";

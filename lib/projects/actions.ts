@@ -7,6 +7,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getSessionProfile } from "@/lib/auth/session";
 import { requireProjectAccess, requireProjectPlanningAccess } from "@/lib/auth/project-access";
 import { isAdminRole } from "@/lib/auth/roles";
+import { projectScheduleInputError } from "./schedule-input";
+import { projectCoordinateInput } from "./location";
 
 export type ProjectActionState = {
   error?: string;
@@ -116,8 +118,12 @@ export async function createProject(
 
   const projectName = String(formData.get("projectName") ?? "").trim();
   const location = String(formData.get("location") ?? "").trim();
+  const pin = projectCoordinateInput(formData);
+  if (pin.error) return { error: pin.error };
   const projectManagerId = String(formData.get("projectManagerId") ?? "").trim();
   const foremanId = String(formData.get("foremanId") ?? "").trim();
+  const scheduleError = projectScheduleInputError(parseOptionalDate(formData.get("startDate")), parseOptionalDate(formData.get("targetEndDate")));
+  if (scheduleError) return { error: scheduleError };
 
   if (!projectName) {
     return { error: "Project name is required." };
@@ -149,6 +155,8 @@ export async function createProject(
     .insert({
       project_name: projectName,
       location: location || null,
+      ...(formData.has("locationCityId") ? { location_city_id: pin.cityId ?? null } : {}),
+      ...(pin.provided ? { location_latitude: pin.coordinates?.latitude ?? null, location_longitude: pin.coordinates?.longitude ?? null } : {}),
       start_date: parseOptionalDate(formData.get("startDate")),
       target_end_date: parseOptionalDate(formData.get("targetEndDate")),
       allocated_budget: parseOptionalNumber(formData.get("allocatedBudget")),
@@ -184,10 +192,14 @@ export async function updateProject(
 
   const projectName = String(formData.get("projectName") ?? "").trim();
   const location = String(formData.get("location") ?? "").trim();
+  const pin = projectCoordinateInput(formData);
+  if (pin.error) return { error: pin.error };
   const projectManagerId = String(
     formData.get("projectManagerId") ?? ""
   ).trim();
   const foremanId = String(formData.get("foremanId") ?? "").trim();
+  const scheduleError = projectScheduleInputError(parseOptionalDate(formData.get("startDate")), parseOptionalDate(formData.get("targetEndDate")));
+  if (scheduleError) return { error: scheduleError };
 
   if (!projectName) {
     return { error: "Project name is required." };
@@ -228,6 +240,8 @@ export async function updateProject(
     .update({
       project_name: projectName,
       location: location || null,
+      ...(formData.has("locationCityId") ? { location_city_id: pin.cityId ?? null } : {}),
+      ...(pin.provided ? { location_latitude: pin.coordinates?.latitude ?? null, location_longitude: pin.coordinates?.longitude ?? null } : {}),
       start_date: parseOptionalDate(formData.get("startDate")),
       target_end_date: parseOptionalDate(formData.get("targetEndDate")),
       actual_end_date: parseOptionalDate(formData.get("actualEndDate")),

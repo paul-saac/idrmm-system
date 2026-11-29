@@ -8,9 +8,9 @@ export function HeaderActions() {
     // self-stretch: as tall as the header's content, so the divider can
     // reach both of its edges — -my-5 takes back the header's own py-5
     // (every header that uses this has it).
-    <div className="flex items-center gap-4 self-stretch">
+    <div className="flex shrink-0 items-center gap-2 self-stretch sm:gap-4">
       <NotificationBell />
-      <span aria-hidden="true" className="-my-5 w-px self-stretch bg-zinc-200" />
+      <span aria-hidden="true" className="-my-5 hidden w-px self-stretch bg-zinc-200 sm:block" />
       <ProfileMenu />
     </div>
   );

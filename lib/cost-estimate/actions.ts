@@ -9,6 +9,7 @@ import { validOtherCostChanges, type OtherCostChange } from "./other-cost-lines"
 import { recordGanttCheckpoint } from "@/lib/cost-estimate/undo-redo";
 import type { CostCategory } from "@/lib/cost-estimate/data";
 import { projectScheduleDates } from "./schedule-dates";
+import { moveSelectedSchedules } from "./schedule-actions";
 
 export type CostEstimateActionState = {
   error?: string;
@@ -230,12 +231,14 @@ async function saveMultipleDependencies(supabase: Awaited<ReturnType<typeof crea
     if (!Array.isArray(values) || values.length > 2000 || values.some(value => typeof value !== "string" || !/^(category|task):[1-9][0-9]*$/.test(value))) throw new Error("Choose valid task dependencies.");
     return [...new Set(values as string[])];
   }
-  const { error } = await supabase.rpc("save_estimate_dependencies", { p_project_id: projectId, p_source_kind: kind, p_source_id: id,
+  const { error } = await supabase.rpc(form.has("weatherSensitiveField") ? "save_estimate_task_details" : "save_estimate_dependencies", { p_project_id: projectId, p_source_kind: kind, p_source_id: id,
     p_predecessors: keys("predecessorRowKeys"), p_successors: keys("successorRowKeys"),
     p_previous_predecessors: keys("previousPredecessorRowKeys"), p_previous_successors: keys("previousSuccessorRowKeys"),
     p_milestone: kind === "task" || form.has("milestoneField") ? form.get("isMilestone") === "on" : null,
+    ...(form.has("weatherSensitiveField") ? { p_weather_sensitive: form.get("isMilestone") !== "on" && form.get("weatherSensitive") === "on" } : {}),
     p_name: kind === "category" ? String(form.get("categoryName") ?? "").trim() : null,
   });
+  if (error && form.has("weatherSensitiveField") && ["PGRST202", "42883"].includes(error.code)) return { error: "Weather-sensitive task settings need migration 0169_task_weather_sensitivity.sql. Apply it and retry." };
   if (error) return { error: ["22023", "42501", "55000", "40001"].includes(error.code) ? error.message : "Could not save task dependencies. Please retry." };
   return { success: true };
 }
@@ -633,6 +636,7 @@ export async function createTask(
         planned_end_date: fields.plannedEndDate,
         predecessor_task_id: fields.predecessorTaskId,
         is_milestone: fields.isMilestone,
+        ...(formData.has("weatherSensitiveField") ? { weather_sensitive: !fields.isMilestone && formData.get("weatherSensitive") === "on" } : {}),
         priority: fields.priority,
       })
       .select("id")
@@ -843,22 +847,11 @@ export async function updateTaskSchedule(
     }
 
     const supabase = await createClient();
-    const { error } = await supabase
-      .from("estimate_tasks")
-      .update({
-        planned_start_date: plannedStartDate,
-        planned_end_date: plannedEndDate,
-      })
-      .eq("id", taskId);
-
-    if (error) {
-      logSupabaseError("[updateTaskSchedule] Supabase update failed", error);
-      return { error: "Could not save the new schedule. Please try again." };
-    }
-
-    await recordGanttCheckpoint(supabase, projectId, profile.id);
-    revalidateProjectPaths(projectId);
-    return { success: true };
+    const { data: current, error } = await supabase.from("estimate_tasks")
+      .select("planned_start_date, planned_end_date").eq("id", taskId).eq("project_id", projectId).single();
+    if (error || !current) return { error: "The schedule is unavailable. Refresh the project and retry." };
+    return moveSelectedSchedules(projectId, [{ kind: "task", id: taskId, start: plannedStartDate, end: plannedEndDate,
+      previousStart: current.planned_start_date, previousEnd: current.planned_end_date }]);
   });
 }
 
@@ -891,22 +884,11 @@ export async function updateCategorySchedule(
     }
 
     const supabase = await createClient();
-    const { error } = await supabase
-      .from("estimate_categories")
-      .update({
-        planned_start_date: plannedStartDate,
-        planned_end_date: plannedEndDate,
-      })
-      .eq("id", categoryId);
-
-    if (error) {
-      logSupabaseError("[updateCategorySchedule] Supabase update failed", error);
-      return { error: "Could not save the new schedule. Please try again." };
-    }
-
-    await recordGanttCheckpoint(supabase, projectId, profile.id);
-    revalidateProjectPaths(projectId);
-    return { success: true };
+    const { data: current, error } = await supabase.from("estimate_categories")
+      .select("planned_start_date, planned_end_date").eq("id", categoryId).eq("project_id", projectId).single();
+    if (error || !current) return { error: "The schedule is unavailable. Refresh the project and retry." };
+    return moveSelectedSchedules(projectId, [{ kind: "category", id: categoryId, start: plannedStartDate, end: plannedEndDate,
+      previousStart: current.planned_start_date, previousEnd: current.planned_end_date }]);
   });
 }
 

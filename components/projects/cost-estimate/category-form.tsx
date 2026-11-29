@@ -2,9 +2,9 @@
 
 import { RequiredMark } from "@/components/ui/required-mark";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useEffect, useId } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Trash2, Loader2 } from "lucide-react";
+import { Trash2, Loader2 } from "lucide-react";
 import { ModalFooter } from "@/components/ui/modal";
 import {
   createCategory,
@@ -14,6 +14,9 @@ import {
 } from "@/lib/cost-estimate/actions";
 import type { CostCategory, TaskMaterialAssignment } from "@/lib/cost-estimate/data";
 import { TaskDependenciesFields } from "@/components/projects/progress/task-dependencies-fields";
+import { TaskWeatherFields } from "@/components/projects/progress/task-weather-fields";
+import { AssignedWorkforceTable } from "@/components/projects/progress/assigned-workforce-table";
+import type { Worker } from "@/lib/workers/data";
 
 const initialState: CostEstimateActionState = {};
 
@@ -22,7 +25,7 @@ export function CategoryForm({
   category,
   siblingCategories: _siblingCategories,
   projectCategories,
-  onViewMaterials,
+  assignedWorkers = [],
   showDeleteButton,
   onRequestDelete,
   onSuccess,
@@ -36,6 +39,7 @@ export function CategoryForm({
     predecessorCategoryId?: number | null;
     hasTasks?: boolean;
     isMilestone?: boolean;
+    weatherSensitive?: boolean;
     materialAssignments?: TaskMaterialAssignment[];
   };
   siblingCategories?: {
@@ -45,6 +49,7 @@ export function CategoryForm({
     predecessorTaskId?: number | null;
   }[];
   projectCategories?: CostCategory[];
+  assignedWorkers?: Worker[];
   onViewMaterials?: () => void;
   /** Adds a Delete button (edit mode only) to this same modal — the
    * Gantt Chart's own task list (the only place this form is used;
@@ -60,7 +65,6 @@ export function CategoryForm({
    * the save result or its error handler. Create mode keeps its normal action. */
   onSave?: (form: FormData) => void;
 }) {
-  const [milestone, setMilestone] = useState(category?.isMilestone ?? false);
   const boundAction = category
     ? updateCategory.bind(null, category.id, projectId)
     : createCategory.bind(null, projectId);
@@ -132,43 +136,8 @@ export function CategoryForm({
           </>
         )}
 
-        {/* Same Milestone checkbox as a task's own (SubtaskForm), for a
-            category that stands as a task of its own. milestoneField
-            tells updateCategory it's here — an unticked box sends
-            nothing. */}
-        {category?.hasTasks === false && (
-          <>
-            <div className="flex items-center gap-2">
-              <input type="hidden" name="milestoneField" value="1" />
-              <span className="relative flex size-4 shrink-0">
-                <input
-                  id={`${formId}-isMilestone`}
-                  name="isMilestone"
-                  type="checkbox"
-                  checked={milestone}
-                  onChange={event => {
-                    const checked = event.target.checked;
-                    setMilestone(checked);
-
-                  }}
-                  className="peer size-4 cursor-pointer appearance-none rounded-sm border border-zinc-300 bg-zinc-100 transition checked:border-zinc-900 checked:bg-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-300 focus-visible:outline-none"
-                />
-                <Check
-                  strokeWidth={3}
-                  className="pointer-events-none absolute inset-0 m-auto size-3 text-white opacity-0 peer-checked:opacity-100"
-                />
-              </span>
-              <label
-                htmlFor={`${formId}-isMilestone`}
-                className="cursor-pointer text-sm font-medium text-zinc-900"
-              >
-                Milestone
-              </label>
-            </div>
-
-            {/* Dependency fields are below the milestone control for every main task. */}
-          </>
-        )}
+        {category && <TaskWeatherFields id={formId} showMilestone={category.hasTasks === false}
+          isMilestone={category.isMilestone} weatherSensitive={category.weatherSensitive} />}
 
         {category && <TaskDependenciesFields id={formId} source={{ kind: "category", id: category.id }} categories={projectCategories ?? []} />}
 
@@ -180,15 +149,6 @@ export function CategoryForm({
               <h3 className="text-sm font-medium text-zinc-900">
                 Assigned Resources
               </h3>
-              {onViewMaterials && (
-                <button
-                  type="button"
-                  onClick={onViewMaterials}
-                  className="cursor-pointer text-xs font-medium text-zinc-500 transition hover:text-zinc-900"
-                >
-                  See All
-                </button>
-              )}
             </div>
             {materialAssignments.length === 0 ? (
               <EmptyState compact className="py-3">
@@ -235,6 +195,7 @@ export function CategoryForm({
                 </table>
               </div>
             )}
+            <AssignedWorkforceTable workers={assignedWorkers} />
           </div>
         )}
       </form>

@@ -10,6 +10,7 @@ import { projectElsewhere } from "@/lib/accounts/availability";
 import { DatePicker } from "@/components/ui/date-picker";
 import { AllocatedBudgetInput } from "./allocated-budget-input";
 import { ModalFooter } from "@/components/ui/modal";
+import { ProjectLocationField } from "./project-location-field";
 
 const initialState: ProjectActionState = {};
 
@@ -89,33 +90,21 @@ export function EditProjectForm({
         />
       </div>
 
-      <div className="flex flex-col gap-1.5 sm:col-span-2">
-        <label
-          htmlFor="edit-location"
-          className="text-sm font-medium text-zinc-900"
-        >
-          Location
-        </label>
-        <input
-          id="edit-location"
-          name="location"
-          defaultValue={project.location ?? ""}
-          autoComplete="off"
-          className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
-        />
-      </div>
+      <ProjectLocationField id="edit-location" defaultAddress={project.location ?? ""}
+        cityId={project.locationCityId} />
 
       <div className="flex flex-col gap-1.5">
         <label
           htmlFor="edit-startDate"
           className="text-sm font-medium text-zinc-900"
         >
-          Start date
+          Project start date<RequiredMark />
         </label>
         <DatePicker
           id="edit-startDate"
           name="startDate"
-          ariaLabel="Start date"
+          ariaLabel="Project start date"
+          required
           defaultValue={project.startDate ?? ""}
           className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
         />
@@ -126,12 +115,12 @@ export function EditProjectForm({
           htmlFor="edit-targetEndDate"
           className="text-sm font-medium text-zinc-900"
         >
-          Target end date
+          Target completion date <span className="text-xs font-normal text-zinc-400">(optional)</span>
         </label>
         <DatePicker
           id="edit-targetEndDate"
           name="targetEndDate"
-          ariaLabel="Target end date"
+          ariaLabel="Target completion date"
           defaultValue={project.targetEndDate ?? ""}
           className="rounded-md border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
         />

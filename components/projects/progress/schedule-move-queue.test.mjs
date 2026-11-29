@@ -78,3 +78,17 @@ test('a large group indexes source records once instead of scanning all tasks fo
   const changes=selectedBarChanges(new Set(rows.map(row=>row.id)),rows,categories,1);
   assert.equal(changes.length,1000);assert.ok(sourceReads<=2,`Source task list read ${sourceReads} times`);
 });
+
+test('server-confirmed descendants are retained on rollback and older responses do not repaint newer drags',async()=>{
+ const calls=[],completions=[],confirmed=[],rollbacks=[];
+ const queue=createScheduleMoveQueue(changes=>{calls.push(plain(changes));return new Promise(resolve=>completions.push(resolve));});
+ const callbacks={onBusy(){},onIdle(){},onRollback:positions=>rollbacks.push(plain(positions)),onConfirmed:positions=>confirmed.push(plain(positions))};
+ const child={...move(25),id:2,automatic:true};
+ const first=queue.enqueue([move(22),child],callbacks),second=queue.enqueue([move(24,22),{...child,start:'2026-03-27',end:'2026-03-30',previousStart:child.start,previousEnd:child.end}],callbacks);
+ await tick();completions[0]({changes:[move(22),child]});await first;await tick();
+ assert.equal(confirmed.length,0,'first response does not overwrite later optimistic positions');
+ completions[1]({error:'Schedule changed.'});await second;
+ assert.equal(rollbacks[0].find(r=>r.id===2).start,child.start,'cascade rolls back to the last confirmed group');
+ const third=queue.enqueue([move(23,22)],callbacks);await tick();completions[2]({changes:[move(23,22)]});await third;
+ assert.equal(confirmed.length,1);
+});

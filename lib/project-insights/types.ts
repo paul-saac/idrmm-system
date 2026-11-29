@@ -19,6 +19,9 @@ export type ProjectInsights = {
     risk: "low" | "medium" | "high" | "unassessed" | "completed";
     reason: string;
     targetDate: string | null;
+    baselineFinish?: string | null;
+    referenceDate?: string | null;
+    referenceKind?: "target" | "baseline" | "schedule";
     forecastDate: string | null;
     differenceDays: number | null;
     delayedTasks: number;

@@ -7,6 +7,7 @@ export function progressLogDraftKey(draft: ProgressLogDraft & { photoFiles?: rea
   const sorted = (rows: unknown[][]) => rows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const costs = (rows: {name:string;amount:number}[] = []) => sorted(rows.filter(row=>row.amount!==0).map(row=>[row.name.trim(),row.amount]));
   return JSON.stringify({
+    workDate: draft.workDate ?? "",
     remarks: draft.remarks?.trim() ?? "",
     photos: sorted((draft.photos ?? []).map(photo=>[photo.path])),
     photoFiles: (draft.photoFiles ?? []).map(file=>[file.name,file.size,file.lastModified]),
