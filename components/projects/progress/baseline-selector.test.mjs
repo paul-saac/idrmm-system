@@ -40,11 +40,11 @@ function harness(initialBaselines, clearAction = async () => ({cleared:true})) {
    saveScheduleBaseline() { writes++; throw new Error('Viewing must not save'); },
    clearScheduleBaseline(...args) { clears.push(args); return clearAction(...args); },
   },
-  '@/lib/cost-estimate/baseline-model': model, './gantt-bar-colors': {},
+  '@/lib/cost-estimate/baseline-model': model,
  });
- const props = { projectId:1, initialBaselines, currentRows:[], visible:false, manageOpen:false,
+ const props = { projectId:1, initialBaselines, hasScheduleRows:false, visible:false, manageOpen:false,
   canSave:true, busy:false, controlsContainer:{}, viewedBaseline:null,
-  onManageClose(){props.manageOpen=false;}, onCompare(){}, onManageOpen(){}, onBaselinesChange(value){updates.push(value);}, onViewBaseline(value){ selections.push(value); props.viewedBaseline=value; } };
+  onManageClose(){props.manageOpen=false;}, onBaselinesChange(value){updates.push(value);}, onViewBaseline(value){ selections.push(value); props.viewedBaseline=value; } };
  const render = () => { cursor=0; effects.length=0; return elements(BaselineComparisonView(props)); };
  const open = () => { const tree=render(); tree.find(node=>node.props?.['aria-haspopup']==='menu').props.onClick(); return render(); };
  return { render, open, selections, effects, updates, clears, props, calls:()=>({reads,writes}) };
@@ -68,6 +68,42 @@ test('selecting and deselecting a baseline only changes the displayed overlay', 
  assert.equal(selected.props['aria-checked'],true);
  selected.props.onClick();
  assert.equal(ui.selections[1],null);
+ assert.deepEqual(ui.calls(),{reads:0,writes:0});
+});
+
+test('comparison displays only numbered baselines, keeps each slot color, and changes the calendar at every zoom',()=>{
+ const rows = [
+  {key:'task:1',name:'Footings',parent:null,start:'2026-11-03',end:'2026-11-05',milestone:false},
+  {key:'task:2',name:'Rebar',parent:null,start:'2026-11-05',end:'2026-11-06',milestone:false},
+ ];
+ const baseline0 = {...saved,snapshot:{rows}};
+ const baseline1 = {...baseline0,id:10,slot:1,name:'Baseline 1'};
+ const legacy = {...baseline0,id:11,slot:null,name:'Unnumbered'};
+ const ui = harness({baselines:[legacy,baseline1,baseline0]});
+ ui.props.visible = true;
+ const compare = () => elements(ui.render().find(node=>node.props?.['aria-label']==='Baseline comparison'));
+ const bars = (slot) => compare().filter(node=>node.type==='button' && node.props['aria-label']?.startsWith(`Baseline ${slot}:`));
+ const text = (nodes) => nodes.flatMap(node=>[node.props.children].flat().filter(value=>typeof value==='string')).join(' ');
+ const zoom = label => compare().find(node=>node.type==='button' && node.props.children===label);
+
+ assert.equal(ui.render().some(node=>node.props?.['aria-label']==='Show baseline'),false);
+ assert.equal(compare().filter(node=>node.type==='input').length,2);
+ assert.doesNotMatch(text(compare()),/Current schedule|Unnumbered|\? Dec/);
+ assert.match(text(compare()),/Baseline 0.*Saved/);
+ const savedColor = bars(1)[0].props.style.backgroundColor;
+ compare().find(node=>node.type==='input' && !node.props.checked).props.onChange();
+ assert.equal(bars(0).length,2);
+ assert.equal(bars(1).length,2);
+ assert.equal(bars(0)[0].props.style.backgroundColor,bars(0)[1].props.style.backgroundColor);
+ assert.notEqual(bars(0)[0].props.style.backgroundColor,savedColor);
+ assert.ok(bars(1).every(node=>node.props.style.backgroundColor===savedColor));
+
+ for (const [mode, label] of [['Day','Nov 3'],['Year','2026'],['Month','Nov 2026']]) {
+  zoom(mode).props.onClick();
+  assert.equal(zoom(mode).props['aria-pressed'],true);
+  assert.ok(compare().some(node=>node.type==='span' && node.props.children===label && node.props.title));
+  assert.equal(bars(1)[0].props.style.backgroundColor,savedColor);
+ }
  assert.deepEqual(ui.calls(),{reads:0,writes:0});
 });
 

@@ -30,10 +30,47 @@ export function matchingScheduleBaseline(current: Omit<ScheduleBaseline["snapsho
  return records.filter(record => record.slot !== null && record.slot >= 0 && record.slot <= 10)
   .sort((a,b) => b.id-a.id).find(record => signature(record.snapshot) === currentSignature);
 }
-export function baselineComparison(current: BaselineRow[], baselines: ScheduleBaseline[]) {
- const keys = new Map(current.map(row => [row.key, row]));
- for (const baseline of baselines) for (const row of baseline.snapshot.rows) if (!keys.has(row.key)) keys.set(row.key, row);
- return [...keys.values()].map(row => ({ row, current: current.find(item => item.key === row.key),
-  saved: baselines.map(baseline => baseline.snapshot.rows.find(item => item.key === row.key)) }));
+export function baselineComparison(baselines: ScheduleBaseline[]) {
+ const rows = new Map<string, BaselineRow>();
+ const snapshots = baselines.map(({ snapshot }) => new Map(snapshot.rows.map(row => [row.key, row])));
+ for (const snapshot of snapshots) for (const [key, row] of snapshot) if (!rows.has(key)) rows.set(key, row);
+ return [...rows.values()].map(row => ({ row, saved: snapshots.map(snapshot => snapshot.get(row.key)) }));
+}
+
+export const baselineComparisonZooms = ["Day", "Month", "Year"] as const;
+export type BaselineComparisonZoom = (typeof baselineComparisonZooms)[number];
+
+const dayMs = 86_400_000;
+const zoomWidths = { Day: 64, Month: 4, Year: 0.8 };
+
+export function baselineComparisonTimeline(rows: BaselineRow[], zoom: BaselineComparisonZoom) {
+ let first = Infinity;
+ let last = -Infinity;
+ for (const row of rows) {
+  if (!row.start || !row.end) continue;
+  const start = baselineDay(row.start), end = baselineDay(row.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+  first = Math.min(first, start);
+  last = Math.max(last, end);
+ }
+ if (!Number.isFinite(first)) return null;
+ const periodStart = (day: number, offset: number) => {
+  const date = new Date(day * dayMs);
+  if (zoom === "Month") date.setUTCMonth(date.getUTCMonth() + offset, 1);
+  else date.setUTCFullYear(date.getUTCFullYear() + offset, 0, 1);
+  return date.getTime() / dayMs;
+ };
+ const start = zoom === "Day" ? first - 1 : periodStart(first, 0);
+ const end = zoom === "Day" ? last + 2 : periodStart(last, 1);
+ const days = end - start;
+ const width = Math.min(60_000, Math.max(650, Math.ceil(days * zoomWidths[zoom])));
+ const dayStep = Math.max(1, Math.ceil((days * 56) / width));
+ const ticks: { day: number; next: number }[] = [];
+ for (let day = start; day < end;) {
+  const next = Math.min(end, zoom === "Day" ? day + dayStep : periodStart(day, 1));
+  ticks.push({ day, next });
+  day = next;
+ }
+ return { start, days, width, ticks };
 }
 

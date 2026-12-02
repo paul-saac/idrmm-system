@@ -2130,15 +2130,6 @@ export function GanttChartView({
     return category?.plannedStartDate === value.start && category?.plannedEndDate === value.end;
   });
 
-  const baselineCurrentRows = useMemo(() => {
-    if (!baselineView && !baselinesOpen) return [];
-    return scheduleContext(categoriesForDisplay, workingDays, holidays).rows.map(row => {
-      const [kind, id] = row.key.split(":");
-      const dates = kind === "task" ? pendingScheduleOverrides.get(Number(id)) : pendingCategoryScheduleOverrides.get(Number(id));
-      return dates ? { ...row, start: dates.start, end: dates.end } : row;
-    });
-  }, [baselineView, baselinesOpen, categoriesForDisplay, workingDays, holidays, pendingScheduleOverrides, pendingCategoryScheduleOverrides]);
-
   const scheduleAnalysis = useMemo(() => {
     const context = scheduleContext(categoriesForDisplay, workingDays, holidays);
     context.rows = context.rows.map(row => {
@@ -4889,8 +4880,8 @@ export function GanttChartView({
           {!calendarView && !baselineView && <GanttColumnMenu
             columns={availableColumnIds.filter(id => id !== "text").map(id => ({ id, label: COLUMN_LABEL[id], group: COLUMN_GROUP[id] }))}
             hidden={new Set(hiddenColumns)} onToggle={toggleColumn} />}
-          <div ref={setBaselineControlsElement} className="contents" />
-          {savedBaseline && <div className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-500">
+          {!baselineView && <div ref={setBaselineControlsElement} className="contents" />}
+          {!baselineView && savedBaseline && <div className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-500">
             <button type="button" onClick={() => setBaselineDetails(savedBaseline)} aria-label={`View ${savedBaseline.name} details`} title="View baseline details" className="cursor-pointer text-zinc-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400">{savedBaseline.name}</button>
             <span aria-hidden="true" className="text-zinc-300">|</span>
             <span>Saved {new Date(savedBaseline.created_at).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} by <span className="font-semibold text-zinc-700">{savedBaseline.creator_name || "Unknown user"}</span></span>
@@ -4923,16 +4914,15 @@ export function GanttChartView({
             Show critical path
           </label>}
           {!calendarView && !baselineView && showCriticalPath && criticalPath?.error && <span role="status" className="text-xs text-amber-700">{criticalPath.error}</span>}
-          <button type="button" onClick={() => setBaselinesOpen(true)} aria-haspopup="dialog" className="shrink-0 cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900">Set baseline</button>
+          {!baselineView && <button type="button" onClick={() => setBaselinesOpen(true)} aria-haspopup="dialog" className="shrink-0 cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900">Set baseline</button>}
           </div>
         </div>
 
-        <BaselineComparisonView key={projectId} projectId={projectId} initialBaselines={initialBaselines} currentRows={baselineCurrentRows} visible={baselineView} manageOpen={baselinesOpen} onManageClose={() => setBaselinesOpen(false)}
+        <BaselineComparisonView key={projectId} projectId={projectId} initialBaselines={initialBaselines} hasScheduleRows={categoriesForDisplay.length > 0} visible={baselineView} manageOpen={baselinesOpen} onManageClose={() => setBaselinesOpen(false)}
           onBaselinesChange={onBaselinesChange}
           controlsContainer={baselineControlsElement}
           viewedBaseline={savedBaseline} onViewBaseline={baseline => { cancelBarClick(); setViewedBaseline(baseline); setScheduleView("gantt"); }}
-          canSave={canRecordProgress} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending}
-          onCompare={() => setScheduleView("baseline")} />
+          canSave={canRecordProgress} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending} />
         {barGroupError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{barGroupError}</p>}
         {/* Always the real chart, even with zero phases yet — a plain
             "add your first phase" placeholder here used to replace the

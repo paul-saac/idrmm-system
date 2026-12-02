@@ -1,22 +1,33 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChartGantt, Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { clearScheduleBaseline, listScheduleBaselines, saveScheduleBaseline } from "@/lib/cost-estimate/baseline-actions";
-import { baselineComparison, baselineDay, baselineRows, baselineSlotName, latestBaselineSlot, type BaselineRow, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
-import { ganttBarColors } from "./gantt-bar-colors";
+import { baselineComparison, baselineComparisonTimeline, baselineComparisonZooms, baselineDay, baselineSlotName, latestBaselineSlot, type BaselineComparisonZoom, type BaselineRow, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
 
 const dateLabel = (date: string | null | undefined) => date ? new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "Not scheduled";
 const savedLabel = (date: string) => new Date(date).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 const button = "cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 disabled:cursor-not-allowed disabled:opacity-50";
-const colors = ["#71717a", "#a78bba"];
+const baselineColors = [
+ "#1d4ed8", "#c2410c", "#007f68", "#c21878", "#7628bb", "#927000",
+ "#d20d35", "#007fa6", "#713f12", "#467513", "#313946",
+];
+const tickFormat = {
+ Day: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+ Month: new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
+ Year: new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC" }),
+};
+function initialSelection(records: ScheduleBaseline[] = []) {
+ const first = records.find(record => record.slot !== null && baselineColors[record.slot] !== undefined);
+ return first ? [first.id] : [];
+}
 
-export function BaselineComparisonView({ projectId, initialBaselines, currentRows, visible, manageOpen, onManageClose, canSave, busy, controlsContainer, viewedBaseline, onViewBaseline, onBaselinesChange }: {
- projectId: number; currentRows: BaselineRow[]; visible: boolean; manageOpen: boolean; onManageClose: () => void;
+export function BaselineComparisonView({ projectId, initialBaselines, hasScheduleRows, visible, manageOpen, onManageClose, canSave, busy, controlsContainer, viewedBaseline, onViewBaseline, onBaselinesChange }: {
+ projectId: number; hasScheduleRows: boolean; visible: boolean; manageOpen: boolean; onManageClose: () => void;
  initialBaselines: Awaited<ReturnType<typeof listScheduleBaselines>>;
- canSave: boolean; busy: boolean; onCompare: () => void;
+ canSave: boolean; busy: boolean;
  controlsContainer: HTMLElement | null;
  viewedBaseline: ScheduleBaseline | null; onViewBaseline: (baseline: ScheduleBaseline | null) => void;
  onBaselinesChange?: (records: ScheduleBaseline[]) => void;
@@ -24,7 +35,7 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
  const [records, setRecords] = useState<ScheduleBaseline[]>(initialBaselines.baselines ?? []);
  const [loadedProject, setLoadedProject] = useState<number | null>(initialBaselines.baselines ? projectId : null);
  const [error, setError] = useState(initialBaselines.error ?? "");
- const [selected, setSelected] = useState<number[]>(() => initialBaselines.baselines?.slice(0,1).map(row => row.id) ?? []);
+ const [selected, setSelected] = useState<number[]>(() => initialSelection(initialBaselines.baselines));
  const [slot, setSlot] = useState(0);
  const [reason, setReason] = useState("");
  const [saving, setSaving] = useState(false);
@@ -32,7 +43,8 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
  const [clearing, setClearing] = useState(false);
  const [clearError, setClearError] = useState("");
  const clearPending = useRef(false);
- const [scale, setScale] = useState(12);
+ const [zoom, setZoom] = useState<BaselineComparisonZoom>("Month");
+ const timelineScroll = useRef<HTMLDivElement>(null);
  const [detail, setDetail] = useState<string | null>(null);
  const [retry, setRetry] = useState(0);
  const [menuOpen, setMenuOpen] = useState(false);
@@ -63,7 +75,7 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
     setRecords(result.baselines); setLoadedProject(projectId);
     setSelected(previous => {
      const kept = previous.filter(id => result.baselines!.some(row => row.id === id));
-     return kept.length ? kept : result.baselines!.slice(0,1).map(row => row.id);
+     return kept.length ? kept : initialSelection(result.baselines);
     });
    }
   });
@@ -71,18 +83,20 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
  }, [projectId, retry]);
  const available = loadedProject === projectId ? records : [];
  const savedSlot = latestBaselineSlot(available, slot);
- const chosen = available.filter(row => selected.includes(row.id));
- const current = useMemo(() => baselineRows(currentRows), [currentRows]);
- const comparison = visible ? baselineComparison(current, chosen) : [];
- const dates = [current, ...chosen.map(record => record.snapshot.rows)].flat().flatMap(row => [row.start,row.end]).filter((value): value is string => !!value && Number.isFinite(baselineDay(value)));
- const start = dates.length ? Math.min(...dates.map(baselineDay))-2 : baselineDay("2026-01-01");
- const finish = dates.length ? Math.max(...dates.map(baselineDay))+3 : start+30;
- const days = Math.max(1,finish-start+1), width = Math.min(60000,Math.max(650,days*scale));
- const pixel = width/days;
- const ticks = Array.from({ length: Math.ceil(days / Math.max(1,Math.ceil(85/pixel))) }, (_,index) => start+index*Math.max(1,Math.ceil(85/pixel)));
+ const slots = baselineColors.flatMap((color, slot) => {
+  const record = latestBaselineSlot(available, slot);
+  return record ? [{ record, color, name: baselineSlotName(slot) }] : [];
+ });
+ const chosen = slots.filter(({record}) => selected.includes(record.id));
+ const comparison = visible ? baselineComparison(chosen.map(({record}) => record)) : [];
+ const timeline = visible ? baselineComparisonTimeline(chosen.flatMap(({record}) => record.snapshot.rows), zoom) : null;
+ const position = (day: number) => timeline ? 100 * (day - timeline.start) / timeline.days : 0;
  const item = comparison.find(entry => entry.row.key === detail);
  function toggle(id: number) {
-  setSelected(previous => previous.includes(id) ? previous.filter(value => value !== id) : previous.length < 2 ? [...previous,id] : previous);
+  setSelected(previous => {
+   const shown = slots.filter(({record}) => previous.includes(record.id)).map(({record}) => record.id);
+   return shown.includes(id) ? shown.filter(value => value !== id) : shown.length < 2 ? [...shown,id] : shown;
+  });
  }
  async function save(event: React.FormEvent) {
   event.preventDefault(); if (saving || clearing || busy || loadedProject !== projectId || error) return;
@@ -114,16 +128,19 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
   finally { clearPending.current = false; setClearing(false); }
  }
  function track(row: BaselineRow | undefined, label: string, color: string, key: string) {
-  const valid = row?.start && row.end && Number.isFinite(baselineDay(row.start)) && Number.isFinite(baselineDay(row.end));
-  return <div key={label+color} className="relative h-6" aria-label={`${label}: ${row ? `${dateLabel(row.start)} to ${dateLabel(row.end)}` : "Not in this baseline"}`}>
-   {valid ? <button type="button" onClick={() => setDetail(key)} title={`${label}: ${dateLabel(row.start)} – ${dateLabel(row.end)}`}
-    className={`absolute top-2 cursor-pointer border-0 ${row!.milestone ? "size-2 rotate-45" : "h-1.5"}`}
-    style={{ left: (baselineDay(row!.start!)-start)*pixel, width: row!.milestone ? undefined : Math.max(3,(baselineDay(row!.end!)-baselineDay(row!.start!)+1)*pixel), backgroundColor: color }} />
-    : <span className="sticky left-80 px-3 text-[11px] text-zinc-400">{row ? "Not scheduled" : label === "Current schedule" ? "Removed from current schedule" : "Not in this baseline"}</span>}
+  const start = row?.start ? baselineDay(row.start) : NaN;
+  const end = row?.end ? baselineDay(row.end) : NaN;
+  const valid = !!timeline && Number.isFinite(start) && Number.isFinite(end) && end >= start;
+  const description = valid ? `${dateLabel(row?.start)} to ${dateLabel(row?.end)}` : row ? "Not scheduled" : "Not in this baseline";
+  return <div key={label} className="relative h-5">
+   {valid ? <button type="button" onClick={() => setDetail(key)} aria-label={`${label}: ${description}`} title={`${label}: ${description}`}
+    className={`absolute top-1/2 -translate-y-1/2 cursor-pointer border-0 ${row?.milestone ? "size-2 -translate-x-1/2 rotate-45" : "h-1.5 min-w-[3px]"}`}
+    style={{ left: `${position(start)}%`, width: row?.milestone ? undefined : `${position(end+1)-position(start)}%`, backgroundColor: color }} />
+    : <span className="sticky left-[280px] px-3 text-[11px] text-zinc-500">{label} · {description}</span>}
   </div>;
  }
  return <>
-  {controlsContainer && createPortal(<>
+  {!visible && controlsContainer && createPortal(<>
    <div ref={menuRef} className="relative">
     <button type="button" aria-label="Show baseline" title={viewedBaseline ? `Baseline: ${viewedBaseline.name}` : "Baseline"} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} className="flex size-8 cursor-pointer items-center justify-center rounded-[2px] text-zinc-700 transition hover:bg-zinc-200 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400">
      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="size-4">
@@ -149,20 +166,34 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
   </>, controlsContainer)}
   {visible && <section aria-label="Baseline comparison" className="relative isolate z-0 border-x border-b border-zinc-200 bg-white">
    <div className="flex flex-wrap items-center gap-4 border-b border-zinc-200 px-4 py-3 text-xs text-zinc-600">
-    <span>Read-only comparison</span><span className="flex items-center gap-2"><span className="h-1.5 w-5 bg-zinc-800" />Current schedule (task colors)</span>
-    {available.map(record => <label key={record.id} className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={selected.includes(record.id)} disabled={!selected.includes(record.id) && selected.length>=2} onChange={() => toggle(record.id)} className="size-3.5 accent-zinc-700" />{record.name} ? {savedLabel(record.created_at)}{selected.includes(record.id) && <span className="h-1.5 w-5" style={{backgroundColor:colors[chosen.indexOf(record)]}} />}</label>)}
-    <div className="ml-auto flex gap-1">{[{label:"Day",value:30},{label:"Month",value:12},{label:"Year",value:3}].map(option => <button type="button" key={option.label} onClick={() => setScale(option.value)} aria-pressed={scale===option.value} className={`${button} ${scale===option.value ? "!bg-zinc-700 !text-white" : ""}`}>{option.label}</button>)}</div>
+    <span>Read-only comparison</span>
+    {slots.map(({record, name, color}) => <label key={record.id} className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={selected.includes(record.id)} disabled={!selected.includes(record.id) && chosen.length>=2} onChange={() => toggle(record.id)} className="size-3.5 accent-zinc-700" /><span>{name} <span className="text-zinc-500">· Saved {savedLabel(record.created_at)}</span></span><span aria-hidden="true" className="h-1.5 w-5 shrink-0" style={{backgroundColor:color}} /></label>)}
+    <div className="ml-auto flex gap-1" role="group" aria-label="Comparison timeline zoom">{baselineComparisonZooms.map(option => <button type="button" key={option} onClick={() => {
+     if (zoom === option) return;
+     setZoom(option);
+     if (timelineScroll.current) timelineScroll.current.scrollLeft = 0;
+    }} aria-pressed={zoom===option} className={`${button} ${zoom===option ? "!bg-zinc-700 !text-white" : ""}`}>{option}</button>)}</div>
    </div>
    {!error && loadedProject!==projectId && <p role="status" className="flex items-center gap-2 p-5 text-sm text-zinc-500"><LoaderCircle className="size-4 animate-spin" />Loading baselines…</p>}
    {error && <p role="alert" className="p-4 text-sm text-red-600">{error} <button type="button" className="underline" onClick={() => setRetry(value => value+1)}>Retry</button></p>}
-   {loadedProject===projectId && !available.length && <p className="p-5 text-sm text-zinc-500">No baseline saved. Save a baseline to compare it with the working schedule.</p>}
-   {!!available.length && <div className="max-h-[65vh] overflow-auto"><div style={{ minWidth: width+280 }}>
-    <div className="sticky top-0 z-20 flex h-10 border-b border-zinc-200 bg-zinc-50 text-xs"><div className="sticky left-0 z-30 w-[280px] shrink-0 border-r border-zinc-200 bg-zinc-50 px-4 py-3">Task</div><div className="relative" style={{width}}>{ticks.map(day => <span key={day} className="absolute top-3 text-zinc-500" style={{left:(day-start)*pixel}}>{dateLabel(new Date(day*86400000).toISOString().slice(0,10))}</span>)}</div></div>
-    {comparison.map(entry => <div key={entry.row.key} className={`flex border-b border-zinc-200 ${entry.row.parent ? "bg-white" : "bg-zinc-50"}`}>
-     <button type="button" onClick={() => setDetail(entry.row.key)} className={`sticky left-0 z-10 w-[280px] shrink-0 cursor-pointer border-r border-zinc-200 bg-inherit py-3 pr-3 text-left text-sm ${entry.row.parent ? "pl-8" : "pl-4 font-medium"}`}>{entry.current?.name ?? entry.row.name}{!entry.current && <span className="block text-xs font-normal text-zinc-400">Removed from current schedule</span>}</button>
-     <div style={{width,backgroundImage:"linear-gradient(to right, #e4e4e7 1px, transparent 1px)",backgroundSize:`${Math.max(1,Math.ceil(85/pixel))*pixel}px 100%`}}>
-      {track(entry.current,"Current schedule",ganttBarColors(Number((entry.row.parent ?? entry.row.key).split(":" )[1]),entry.row.milestone?"milestone":"standalone").backgroundColor,entry.row.key)}
-      {chosen.map((record,index) => track(entry.saved[index],record.name,colors[index],entry.row.key))}
+   {loadedProject===projectId && !slots.length && <p className="p-5 text-sm text-zinc-500">No baselines saved. Set a baseline in Gantt to start a comparison.</p>}
+   {!!slots.length && !chosen.length && <p className="p-5 text-sm text-zinc-500">Select a saved baseline to display its schedule.</p>}
+   {!!chosen.length && !comparison.length && <p className="p-5 text-sm text-zinc-500">The selected baselines have no saved tasks.</p>}
+   {!!comparison.length && <div ref={timelineScroll} className="max-h-[65vh] overflow-auto"><div className="relative min-w-full" style={{width: (timeline?.width ?? 650)+280}}>
+    <div className="sticky top-0 z-20 flex h-10 border-b border-zinc-200 bg-zinc-50 text-xs">
+     <div className="sticky left-0 z-30 w-[280px] shrink-0 border-r border-zinc-200 bg-zinc-50 px-4 py-3">Task</div>
+     <div className="relative min-w-0 flex-1">
+      {timeline ? timeline.ticks.map(({day, next}) => <span key={day} className="absolute inset-y-0 flex items-center overflow-hidden whitespace-nowrap border-l border-zinc-200 px-2 text-zinc-500" style={{left:`${position(day)}%`,width:`${position(next)-position(day)}%`}} title={dateLabel(new Date(day*86_400_000).toISOString().slice(0,10))}>{tickFormat[zoom].format(day*86_400_000)}</span>)
+       : <span className="block px-3 py-3 text-zinc-500">No saved task dates</span>}
+     </div>
+    </div>
+    {timeline && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 left-[280px]">
+     {timeline.ticks.map(({day}) => <span key={day} className="absolute inset-y-0 border-l border-zinc-200" style={{left:`${position(day)}%`}} />)}
+    </div>}
+    {comparison.map(entry => <div key={entry.row.key} className={`flex min-h-10 border-b border-zinc-200 ${entry.row.parent ? "bg-white" : "bg-zinc-50"}`}>
+     <button type="button" onClick={() => setDetail(entry.row.key)} className={`sticky left-0 z-10 w-[280px] shrink-0 cursor-pointer border-r border-zinc-200 bg-inherit py-2 pr-3 text-left text-sm ${entry.row.parent ? "pl-8" : "pl-4 font-medium"}`}>{entry.row.name}</button>
+     <div className="relative min-w-0 flex-1 self-center">
+      {chosen.map(({name,color}, index) => track(entry.saved[index],name,color,entry.row.key))}
      </div>
     </div>)}
    </div></div>}
@@ -188,14 +219,28 @@ export function BaselineComparisonView({ projectId, initialBaselines, currentRow
     {error && <p role="alert" className="text-sm text-red-600">{error} <button type="button" onClick={()=>setRetry(value=>value+1)} className="underline">Retry</button></p>}
 
    </div>
-   <ModalFooter>{canSave && <button type="button" disabled={!savedSlot || saving || busy || loadedProject!==projectId} onClick={() => { if (savedSlot) { setClearError(""); setClearTarget(savedSlot); } }} className="mr-auto cursor-pointer rounded border border-red-200 px-3 py-2 text-sm text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Clear baseline</button>}<button type="button" onClick={onManageClose} disabled={saving} className="cursor-pointer rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>{canSave && <button type="submit" form={`baseline-save-${projectId}`} disabled={saving||busy||loadedProject!==projectId||!!error||!reason.trim()||!current.length} className="flex cursor-pointer items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60">{saving?<LoaderCircle className="size-4 animate-spin" />:<Check className="size-4" />} {saving?"Saving…":"Save baseline"}</button>}</ModalFooter>
+   <ModalFooter>{canSave && <button type="button" disabled={!savedSlot || saving || busy || loadedProject!==projectId} onClick={() => { if (savedSlot) { setClearError(""); setClearTarget(savedSlot); } }} className="mr-auto cursor-pointer rounded border border-red-200 px-3 py-2 text-sm text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Clear baseline</button>}<button type="button" onClick={onManageClose} disabled={saving} className="cursor-pointer rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>{canSave && <button type="submit" form={`baseline-save-${projectId}`} disabled={saving||busy||loadedProject!==projectId||!!error||!reason.trim()||!hasScheduleRows} className="flex cursor-pointer items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60">{saving?<LoaderCircle className="size-4 animate-spin" />:<Check className="size-4" />} {saving?"Saving…":"Save baseline"}</button>}</ModalFooter>
   </Modal>
   <ConfirmDialog open={!!clearTarget} title={`Clear ${clearTarget ? baselineSlotName(clearTarget.slot!) : "baseline"}?`}
    message={`This clears the saved schedule in ${clearTarget ? baselineSlotName(clearTarget.slot!) : "this slot"} for the entire project. Other baseline slots, current task dates and actual logs are kept.${clearTarget?.slot === 0 ? " Delay assessment and completion forecasts will be unavailable until Baseline 0 is saved again." : ""}`}
    confirmLabel="Clear baseline" pendingLabel="Clearing..." pending={clearing} error={clearError}
    onConfirm={clear} onCancel={() => { if (!clearPending.current) { setClearTarget(null); setClearError(""); } }} />
   <Modal open={!!item} onClose={()=>setDetail(null)} title={item?.row.name??"Schedule comparison"} icon={<ChartGantt className="size-4" />}>
-   {item && <div className="p-6 text-sm"><table className="w-full text-left"><thead className="bg-zinc-50 text-xs text-zinc-500"><tr><th className="p-3">Schedule</th><th className="p-3">Start</th><th className="p-3">Completion</th><th className="p-3">Finish variance</th></tr></thead><tbody>{[{name:"Current schedule",row:item.current},...chosen.map((record,index)=>({name:record.name,row:item.saved[index]}))].map((entry,index)=><tr key={entry.name+index} className="border-b border-zinc-200"><td className="p-3">{entry.name}</td><td className="p-3">{dateLabel(entry.row?.start)}</td><td className="p-3">{dateLabel(entry.row?.end)}</td><td className="p-3">{index && entry.row?.end && item.current?.end ? (()=>{const delta=baselineDay(item.current.end)-baselineDay(entry.row.end);return delta===0?"Same date":`${Math.abs(delta)} calendar days ${delta>0?"later":"earlier"}`;})():"—"}</td></tr>)}</tbody></table></div>}
+   {item && <div className="overflow-x-auto text-sm"><table className="w-full text-left">
+    <thead className="bg-zinc-50 text-xs text-zinc-500"><tr><th className="p-3">Baseline</th><th className="p-3">Start</th><th className="p-3">Completion</th>{chosen.length > 1 && <th className="p-3">Finish vs. {chosen[0].name}</th>}</tr></thead>
+    <tbody>{chosen.map(({name}, index) => {
+     const row = item.saved[index];
+     const reference = item.saved[0]?.end;
+     const delta = index > 0 && row?.end && reference ? baselineDay(row.end)-baselineDay(reference) : NaN;
+     const variance = !Number.isFinite(delta) ? "—" : delta === 0 ? "Same date"
+      : `${Math.abs(delta)} calendar ${Math.abs(delta) === 1 ? "day" : "days"} ${delta > 0 ? "later" : "earlier"}`;
+     return <tr key={name} className="border-b border-zinc-200"><td className="p-3">{name}</td>
+      {row ? <><td className="p-3">{dateLabel(row.start)}</td><td className="p-3">{dateLabel(row.end)}</td></>
+       : <td colSpan={2} className="p-3 text-zinc-500">Not in this baseline</td>}
+      {chosen.length > 1 && <td className="p-3">{variance}</td>}
+     </tr>;
+    })}</tbody>
+   </table></div>}
   </Modal>
  </>;
 }
