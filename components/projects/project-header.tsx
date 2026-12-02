@@ -19,6 +19,7 @@ import { calculateEarnedValue } from "@/lib/projects/earned-value";
 import { taskMaterialShortages } from "@/lib/materials/task-availability";
 import type { MaterialStockItem } from "@/lib/materials/purchases-model";
 import { calculateCriticalPath } from "@/lib/cost-estimate/critical-path";
+import { CompletionSimulation } from "@/components/projects/completion-simulation";
 
 function toDate(iso: string) {
   return new Date(`${iso}T00:00:00`);
@@ -65,6 +66,7 @@ export function ProjectHeader({
   categoryRecords,
   materialStocks,
   baselines = [],
+  canRunCompletionSimulation = false,
   savingProject = false,
   onEdit,
   onArchive,
@@ -77,6 +79,7 @@ export function ProjectHeader({
   categoryRecords: Record<number, TaskProgressToday>;
   materialStocks?: MaterialStockItem[];
   baselines?: ScheduleBaseline[];
+  canRunCompletionSimulation?: boolean;
   savingProject?: boolean;
   /** Admins' Edit project — left out where the project's read-only. */
   onEdit?: () => void;
@@ -107,8 +110,9 @@ export function ProjectHeader({
   const materialCpm = useMemo(() => calculateCriticalPath(scheduleContext(categories, project.workingDays, project.holidays)),
     [categories, project.workingDays, project.holidays]);
   const materialNumber = (value: number) => value.toLocaleString("en-PH", { maximumFractionDigits: 3 });
-  const assessment = useMemo(() => assessProjectSchedule({ project, categories, taskRecords, categoryRecords, today, baseline }),
+  const forecastInput = useMemo(() => ({ project, categories, taskRecords, categoryRecords, today, baseline }),
     [project, categories, taskRecords, categoryRecords, today, baseline]);
+  const assessment = useMemo(() => assessProjectSchedule(forecastInput), [forecastInput]);
   const riskLabels = { low: "Low", medium: "Medium", high: "High", unassessed: "Not assessed", completed: "Completed" };
   const riskStyles = { low: "text-emerald-700", medium: "text-amber-700", high: "text-red-600", unassessed: "text-zinc-500", completed: "text-emerald-700" };
   const delta = assessment.differenceDays;
@@ -321,10 +325,12 @@ export function ProjectHeader({
                       <div><dt className="text-zinc-500">Additional quantity needed</dt><dd className="mt-1 font-medium text-red-600">{materialNumber(material.shortage)} {material.unit}</dd></div>
                     </dl>
                     {material.affectedTaskKeys.length > 0 && <div className="mt-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      <p className="flex items-center gap-2 font-medium"><TriangleAlert aria-hidden="true" className="size-4 shrink-0" />Potential material delay</p>
-                      <p className="mt-1">Received stock does not cover the remaining requirement of work already scheduled to start. Outstanding receipts are overdue:</p>
-                      <ul className="mt-1 space-y-1">{material.overdueReceipts.map(receipt => <li key={receipt.purchaseId}>{receipt.supplier} · Expected {fullDate(receipt.expectedDate)} · {materialNumber(receipt.quantity)} {material.unit} outstanding</li>)}</ul>
-                      <p className="mt-1">Tasks needing verification: {material.tasks.filter(task => material.affectedTaskKeys.includes(task.key)).map(task => task.name).join(", ")}. Confirm site availability before changing the schedule.</p>
+                      <p className="flex items-end gap-2 text-[13px] font-medium leading-4">
+                        <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
+                        <span>Potential material delay</span>
+                      </p>
+                      <p className="mt-1.5">Recorded stock is too low for work already due to start. These deliveries are late.</p>
+                      <ul className="mt-1 space-y-1">{material.overdueReceipts.map(receipt => <li key={receipt.purchaseId}>{receipt.supplier} · Expected {fullDate(receipt.expectedDate)} · {materialNumber(receipt.quantity)} {material.unit} still to receive</li>)}</ul>
                     </div>}
                   </div>
                   <div aria-hidden={!expandedMaterials[material.key]} className={`grid transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none ${expandedMaterials[material.key] ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
@@ -377,6 +383,7 @@ export function ProjectHeader({
             </table>
             <p className="px-6 pt-3 text-xs leading-relaxed text-zinc-500">Recorded pace, task dependencies and the working calendar determine these dates. This forecast does not change the planned schedule or its CPM critical path.</p>
           </section>}
+          {canRunCompletionSimulation && <CompletionSimulation input={forecastInput} formatDate={fullDate} />}
         </div>
       </Modal>
     </div>

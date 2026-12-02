@@ -759,6 +759,7 @@ function ProjectDetailContent({
           project={project}
           savingProject={savingProject}
           baselines={liveBaselines.baselines ?? []}
+          canRunCompletionSimulation={canEditProject && (isAdmin || basePath === "/project-manager")}
           categories={costEstimate.categories}
           taskRecords={taskProgressToday}
           categoryRecords={categoryProgressToday}
