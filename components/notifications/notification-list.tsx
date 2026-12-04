@@ -57,7 +57,11 @@ function NotificationCard({
   const incident = notification.kind === "safety_incident" || notification.kind === "incident_closed";
   const closedIncident = notification.kind === "incident_closed";
   const stock = notification.itemKind === "material_stock";
-  const stockStatus = notification.kind === "material_low_stock" ? "Low stock" : "Out of stock";
+  const lowStock = notification.kind === "material_low_stock";
+  const actorName = notification.actorName?.trim();
+  const stockMessage = actorName
+    ? lowStock ? "triggered a low-stock alert for " : "triggered an out-of-stock alert for "
+    : lowStock ? "Low stock: " : "Out of stock: ";
   const baseline = notification.kind === "baseline_saved";
   const Icon = baseline ? ChartGantt : incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
 
@@ -99,8 +103,8 @@ function NotificationCard({
         </span>
         <div className="min-w-0 flex-1">
           <p className={`${text.title} text-zinc-900`}>
-            <span className="font-semibold">{notification.actorName?.trim() || (stock ? "Stock alert" : "Project member")}</span>{" "}
-            {baseline ? "set a schedule baseline: " : stock ? `? ${stockStatus}: ` : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
+            {(!stock || actorName) && <><span className="font-semibold">{actorName || "Project member"}</span>{" "}</>}
+            {baseline ? "set a schedule baseline: " : stock ? stockMessage : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
             <span className="font-semibold">{notification.itemName}</span>
           </p>
           <p className={`mt-0.5 ${text.detail} text-zinc-500`}>
