@@ -769,6 +769,56 @@ function usePendingOverrides<T>(categories: CostCategory[], confirmed: (rows: Co
  */
 export type { ProjectInsightDestination } from "@/lib/project-insights/types";
 
+function MobileProjectTasks({ rows, collapsed, onToggle, onOpen }: {
+  rows: readonly GanttTask[];
+  collapsed: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  onOpen: (row: GanttTask) => void;
+}) {
+  return (
+  <div className="rounded border border-zinc-200 bg-white sm:hidden">
+    {rows.length === 0 ? (
+      <p className="px-4 py-3 text-sm text-zinc-500">No scheduled tasks yet.</p>
+    ) : (
+      <ul aria-label="Project tasks" className="divide-y divide-zinc-100">
+        {rows.map(row => {
+          const phase = row.type === "project";
+          const milestone = row.type === "milestone";
+          const name = row.name;
+          const contents = (
+            <>
+              <span className={`min-w-0 flex-1 wrap-break-word ${phase ? "font-semibold" : milestone ? "text-blue-600" : ""}`}>{name}</span>
+              {!milestone && <span className="shrink-0 text-xs text-zinc-500 tabular-nums">{formatPercent(row.progress)}%</span>}
+            </>
+          );
+          const rowClass = `flex min-h-11 w-full items-center gap-2 py-2.5 pr-3 text-left text-sm ${row.project ? "pl-7" : "pl-3"}`;
+
+          return (
+            <li key={row.id}>
+              {phase ? (
+                <button type="button" aria-expanded={!collapsed.has(row.id)} className={`${rowClass} bg-zinc-50`}
+                  onClick={() => onToggle(row.id)}>
+                  {collapsed.has(row.id)
+                    ? <ChevronRight aria-hidden className="size-4 shrink-0 text-zinc-400" />
+                    : <ChevronDown aria-hidden className="size-4 shrink-0 text-zinc-400" />}
+                  {contents}
+                </button>
+              ) : milestone ? (
+                <div className={rowClass}>{contents}</div>
+              ) : (
+                <button type="button" className={`${rowClass} hover:bg-zinc-50`} onClick={() => onOpen(row)}>
+                  {contents}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    )}
+  </div>
+  );
+}
+
 export function GanttChartView({
   projectId,
   projectName,
@@ -4802,6 +4852,13 @@ export function GanttChartView({
       {scheduleError && <p role="alert" className="text-sm text-red-600">{scheduleError}</p>}
       {modalSaveError && <p role="alert" className="text-sm text-red-600">{modalSaveError}</p>}
       {rowMoveError && <p role="alert" className="text-sm text-red-600">{rowMoveError}</p>}
+      <MobileProjectTasks rows={visibleTasks} collapsed={collapsedPhaseIds} onOpen={handleBarClick}
+        onToggle={id => setCollapsedPhaseIds(previous => {
+          const next = new Set(previous);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        })} />
       {/* Toolbar + whatever follows (the chart, or the empty-state
           placeholder) share this one un-gapped flex column so the
           toolbar sits flush against it, no visible seam — a plain
@@ -4811,7 +4868,7 @@ export function GanttChartView({
           this way, reading as one continuous line rather than a double
           border, same as adjacent bordered rows elsewhere in this
           chart. */}
-      <div className="flex flex-col">
+      <div className="hidden sm:flex sm:flex-col">
         {/* Deliberately just the view menu, Undo/Redo and zoom — a reference
             toolbar image with ~25 icons (text color, cut/copy/paste,
             zoom, print, share, lock, settings, ...) was the original

@@ -1020,6 +1020,15 @@ dialog .empty-state-illustration {
   [data-project-header] h1 { font-size: 21px; overflow-wrap: anywhere; }
   [data-project-header] button,
   [data-project-header] a { min-height: 44px; }
+  [data-project-header] [data-project-primary-actions] :is(a, button) {
+    min-height: 36px;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  [data-project-primary-actions] svg { width: 12px; height: 12px; flex-shrink: 0; }
   [data-project-stats] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-project-stats] > * { border-bottom: 1px solid var(--color-zinc-400); }
   [data-project-stats] > :nth-child(odd) { border-right: 1px solid var(--color-zinc-400); }

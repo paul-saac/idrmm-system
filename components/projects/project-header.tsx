@@ -185,6 +185,7 @@ export function ProjectHeader({
               {project.archivedAt ? "Unarchive project" : "Archive project"}
             </button>
           )}
+          <div data-project-primary-actions className="flex min-w-0 items-start gap-1 sm:gap-2">
           {!project.archivedAt && <OfflineProjectControl projectId={project.id} />}
           {onEdit && (
             <button
@@ -196,6 +197,7 @@ export function ProjectHeader({
               Edit project
             </button>
           )}
+          </div>
         </div>
       </div>
 

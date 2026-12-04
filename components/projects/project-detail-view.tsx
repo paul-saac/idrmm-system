@@ -939,6 +939,7 @@ function ProjectDetailContent({
                       removed) — rendered un-boxed, as a direct extension
                       of this dropdown rather than its own nested card;
                       see CostEstimateView's own root element. */}
+                  <div className="hidden sm:block">
                   <ProjectAccessProvider canEdit={canEditProject && basePath !== "/foreman"}>
                   <CostEstimateView
                     projectId={project.id}
@@ -964,6 +965,7 @@ function ProjectDetailContent({
                     costEstimateHighlight={costEstimateHighlight}
                   />
                   </ProjectAccessProvider>
+                  </div>
                 </div>
               )}
             </div>

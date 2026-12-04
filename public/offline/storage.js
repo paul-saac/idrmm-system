@@ -166,7 +166,11 @@ async function synchronizeOfflinePurchases(purchases) {
   try {
     for (const candidate of purchases.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))) {
       const row = await claim(candidate.id, "settings");
-      if (!row) continue;
+      if (!row) {
+        const current = await localGet("settings", candidate.id);
+        if (current && awaitingSync(current)) return false;
+        continue;
+      }
       changed();
       const form = new FormData();
       for (const [key, value] of Object.entries({ operation: "offline-create", ownerId: row.ownerId, batchId: row.batchId, date: row.date, itemsCount: row.items.length }))
@@ -208,12 +212,25 @@ export async function synchronizeOfflineLogs(force = false) {
   if (running || navigator.onLine === false || !force && Date.now() < retryAfter) return;
   running = true;
   try {
+    // The signed-in portal and offline workspace can both reconnect at once.
+    if (navigator.locks) {
+      await navigator.locks.request("idrmm-offline-sync", { ifAvailable: true }, lock =>
+        lock ? drainOfflineQueue() : undefined);
+    } else {
+      await drainOfflineQueue();
+    }
+  } finally { running = false; }
+}
+
+async function drainOfflineQueue() {
+  try {
     const owner = await activeOfflineOwner();
     if (!owner || owner.locked) return;
-    await synchronizeOfflineIncidents(owner.ownerId);
     const pending = (await localAll("outbox")).filter(row => row.ownerId === owner.ownerId && awaitingSync(row)).sort((a, b) => a.workDate.localeCompare(b.workDate) || a.capturedAt.localeCompare(b.capturedAt));
-    const purchases = (await listOfflinePurchases(owner.ownerId)).filter(awaitingSync);
-    if (!pending.length && !purchases.length) return;
+    const settings = (await localAll("settings")).filter(row => row.ownerId === owner.ownerId && awaitingSync(row));
+    const purchases = settings.filter(row => row.id.startsWith("purchase:"));
+    const incidents = settings.filter(row => row.id.startsWith("incident:"));
+    if (!pending.length && !purchases.length && !incidents.length) return;
     const session = await fetch("/api/offline/session", { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
     if (session.status === 401) {
       for (const row of pending) if (row.status !== "auth-required") await localPut("outbox", { ...row, status: "auth-required", leaseUntil: 0, error: "Sign in again with the original account to synchronize." });
@@ -223,9 +240,18 @@ export async function synchronizeOfflineLogs(force = false) {
     if (!session.ok) throw new Error("Connection unavailable.");
     const account = await session.json();
     if (account.id !== owner.ownerId) { await lockOfflineWorkspace(); return; }
-    const purchasesSynced = await synchronizeOfflinePurchases(purchases);
+    // Until the purchase receipt is confirmed, stock may be unavailable to a
+    // daily log. Rejected purchases remain in review and logs are still
+    // validated server-side against confirmed receipts.
+    if (!await synchronizeOfflinePurchases(purchases)) throw new Error("Purchase synchronization will retry.");
+    if ((await listOfflinePurchases(owner.ownerId)).some(awaitingSync)) return;
     for (const candidate of pending) {
-      const row = await claim(candidate.id); if (!row) continue;
+      const row = await claim(candidate.id);
+      if (!row) {
+        const current = await localGet("outbox", candidate.id);
+        if (current && awaitingSync(current)) return;
+        continue;
+      }
       changed();
       let response, result;
       try {
@@ -269,11 +295,11 @@ export async function synchronizeOfflineLogs(force = false) {
         throw new Error("Server unavailable.");
       }
     }
-    if (!purchasesSynced) throw new Error("Purchase synchronization will retry.");
+    await synchronizeOfflineIncidents(incidents, owner.ownerId);
     failures = 0; retryAfter = 0;
   } catch {
     retryAfter = Date.now() + Math.min(120000, 5000 * 2 ** Math.min(failures++, 5));
-  } finally { running = false; }
+  }
 }
 
 export async function offlineEntryState(project, item, date) {
@@ -295,17 +321,23 @@ export async function queueOfflineIncident(project, item, fields, files, draftId
   });
   changed();
 }
-async function synchronizeOfflineIncidents(ownerId) {
-  const rows = (await localAll("settings")).filter(row => row.id.startsWith("incident:") && row.ownerId === ownerId && row.status !== "synced");
-  for (const row of rows) {
+async function synchronizeOfflineIncidents(rows, ownerId) {
+  for (const candidate of rows.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))) {
+    const row = await claim(candidate.id, "settings");
+    if (!row) continue;
     const form = new FormData();
     for (const [key,value] of Object.entries(row.fields)) form.set(key,value);
     form.set("ownerId",ownerId); form.set("projectId",String(row.projectId));
     form.set("contextKind",row.kind); form.set("contextId",String(row.itemId)); form.set("offlineSubmissionId",row.id.slice(9));
     for (const file of row.files) form.append("attachments",file,file.name);
-    const response = await fetch("/api/offline/incidents",{method:"POST",body:form,credentials:"same-origin",signal:AbortSignal.timeout(30000)});
-    const result = await response.json();
-    await localPut("settings",{...row,status:response.ok?"synced":"pending",error:result.error,files:response.ok?[]:row.files});
-    if (!response.ok) break;
+    try {
+      const response = await fetch("/api/offline/incidents",{method:"POST",body:form,credentials:"same-origin",signal:AbortSignal.timeout(30000)});
+      const result = await response.json();
+      await localPut("settings",{...row,status:response.ok?"synced":"pending",leaseUntil:0,error:result.error,files:response.ok?[]:row.files});
+      if (!response.ok) break;
+    } catch (error) {
+      await localPut("settings",{...row,status:"pending",leaseUntil:0,error:"Connection interrupted. Your incident report will retry."});
+      throw error;
+    }
   }
 }

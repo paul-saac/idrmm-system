@@ -1,7 +1,7 @@
 "use client";
 
 import { EmptyState } from "@/components/ui/empty-state";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Search, Plus, LayoutGrid, List, Users, ChevronDown } from "lucide-react";
 import { ProjectCard } from "@/components/projects/project-card";
 import { Modal } from "@/components/ui/modal";
@@ -38,6 +38,15 @@ export function ProjectsBrowser({
   // already filters `projects`) and can't create new ones.
   const { basePath, isAdmin } = usePortal();
 
+  useEffect(() => {
+    const phoneLayout = window.matchMedia("(width < 40rem)");
+    const clearHiddenSearch = (event: MediaQueryListEvent) => {
+      if (event.matches) setQuery("");
+    };
+    phoneLayout.addEventListener("change", clearHiddenSearch);
+    return () => phoneLayout.removeEventListener("change", clearHiddenSearch);
+  }, []);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const result = projects.filter((project) => {
@@ -66,11 +75,11 @@ export function ProjectsBrowser({
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="flex items-baseline gap-2 text-base font-semibold text-zinc-900">
+        <h2 className="flex basis-full items-baseline gap-2 text-base font-semibold text-zinc-900 sm:basis-auto">
           {archiveTab === "archived" ? "Archived projects" : `${STATUS_OPTIONS.find(option => option.value === statusFilter)?.label} projects`}
           <span className="text-xs font-normal tabular-nums text-zinc-400">{filtered.length}</span>
         </h2>
-        <div className="relative ml-auto w-72 max-w-full">
+        <div className="relative ml-auto hidden w-72 max-w-full sm:block">
           <input
             type="text"
             autoComplete="off"
