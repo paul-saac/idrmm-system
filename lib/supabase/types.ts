@@ -723,6 +723,7 @@ export interface Database {
           trade: string | null;
           /** See 0060_team_member_details.sql. */
           contact_number: string | null;
+          contact_email: string | null;
           date_hired: string | null;
           /** See 0063_team_categories.sql. */
           category: "management" | "professional" | "skilled";
@@ -740,6 +741,7 @@ export interface Database {
           full_name: string;
           trade?: string | null;
           contact_number?: string | null;
+          contact_email?: string | null;
           date_hired?: string | null;
           category?: "management" | "professional" | "skilled";
           employment_type?: "employee" | "subcontractor";
@@ -753,6 +755,7 @@ export interface Database {
           full_name?: string;
           trade?: string | null;
           contact_number?: string | null;
+          contact_email?: string | null;
           date_hired?: string | null;
           category?: "management" | "professional" | "skilled";
           employment_type?: "employee" | "subcontractor";
@@ -1591,7 +1594,7 @@ export interface Database {
         Relationships: [];
       };
       equipment_task_plans: {
-        Row: { project_id: number; item_key: string; equipment_id: number };
+        Row: { project_id: number; item_key: string; equipment_id: number; reserved_through: string | null; overrun_cleared: boolean };
         Insert: never;
         Update: never;
         Relationships: [];
@@ -1756,6 +1759,10 @@ export interface Database {
         Args: { p_profile_id: string };
         Returns: unknown;
       };
+      team_profile_project_access: {
+        Args: { p_profile_id: string };
+        Returns: { id: number; name: string; location: string | null; level: "view" | "edit" }[];
+      };
       save_project_account_access: {
         Args: { p_profile_id: string; p_changes: unknown };
         Returns: undefined;
@@ -1763,6 +1770,14 @@ export interface Database {
       save_equipment_task_plans: {
         Args: { p_project_id: number; p_item_key: string; p_selected: number[]; p_previous: number[] };
         Returns: undefined;
+      };
+      confirm_equipment_booking: {
+        Args: { p_project_id: number; p_item_key: string; p_equipment_id: number; p_through: string | null };
+        Returns: undefined;
+      };
+      equipment_booking_warnings: {
+        Args: { p_project_id: number; p_item_key: string; p_equipment_ids: number[] };
+        Returns: { equipment: string; task: string; project: string | null }[];
       };
       equipment_catalog_assignment_summary: {
         Args: Record<string, never>;

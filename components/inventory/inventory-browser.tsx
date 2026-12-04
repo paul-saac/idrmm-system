@@ -2,7 +2,7 @@
 
 import { EmptyState } from "@/components/ui/empty-state";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Search, Trash2, Wrench, FolderCheck, CircleCheck, Settings2 } from "lucide-react";
 import { FilterSelect } from "@/components/ui/filter-select";
@@ -43,6 +43,29 @@ export function InventoryBrowser({
     { mode: "add" } | { mode: "edit"; equipment: EquipmentRow } | null
   >(null);
   const { basePath, isAdmin } = usePortal();
+
+  useEffect(() => {
+    // Saved logs can change the assignment while someone else has Inventory open.
+    let lastRefresh = 0;
+    function refreshAssignments() {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastRefresh < 1000) return;
+      lastRefresh = now;
+      router.refresh();
+    }
+
+    const refreshTimer = window.setInterval(refreshAssignments, 30_000);
+    window.addEventListener("focus", refreshAssignments);
+    window.addEventListener("online", refreshAssignments);
+    document.addEventListener("visibilitychange", refreshAssignments);
+    return () => {
+      window.clearInterval(refreshTimer);
+      window.removeEventListener("focus", refreshAssignments);
+      window.removeEventListener("online", refreshAssignments);
+      document.removeEventListener("visibilitychange", refreshAssignments);
+    };
+  }, [router]);
 
   // By name.
   const filtered = useMemo(() => {
@@ -203,7 +226,7 @@ export function InventoryBrowser({
               basePath={basePath}
               // Reset local editing state when opening a different record.
               key={formModal?.mode === "edit" ? formModal.equipment.id : "add"}
-              equipment={formModal?.mode === "edit" ? formModal.equipment : undefined}
+              equipment={formModal?.mode === "edit" ? visibleEquipment.find(item => item.id === formModal.equipment.id) ?? formModal.equipment : undefined}
               onRequestDelete={
                 formModal?.mode === "edit"
                   ? () => setDeleteTarget({ kind: "single", item: formModal.equipment })

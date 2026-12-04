@@ -162,7 +162,7 @@ export function ProgressTrackingModal({
   function close() { setSelection(null); setDateSelection(null); setSummaryState(null); onClose(); }
 
   return (
-    <Modal open={target !== null} onClose={close} size={readOnly ? "medium" : "large"} bare hideCloseButton={!readOnly} title={item?.name ?? "Progress Tracking"}>
+    <Modal open={target !== null} onClose={close} size={readOnly ? "medium" : "large"} bare hideCloseButton={!readOnly} title={item?.name ?? "Progress Tracking"} className={readOnly ? undefined : "daily-progress-modal"}>
       {target && item && (
         <ProgressTrackingModalContent
           key={`${itemKey}:${target.highlightEntryDate ?? ""}:${historyVersion}:${editingLog?.id ?? "new"}:${workDate}`}

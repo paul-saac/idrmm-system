@@ -11,6 +11,7 @@ import {
   SectionLabel,
 } from "@/components/ui/list-table";
 import { Modal, ModalFooter } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { deleteMemberGroup, saveMemberGroup } from "@/lib/workers/actions";
 import type { MemberGroup, Worker } from "@/lib/workers/data";
 import { memberSections } from "@/lib/workers/sections";
@@ -48,6 +49,9 @@ export function GroupsPanel({
 }) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MemberGroup | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const memberById = new Map(members.map((member) => [member.id, member]));
 
@@ -57,25 +61,31 @@ export function GroupsPanel({
     panel && panel.mode !== "add" ? groups.find((group) => group.id === panel.groupId) : undefined;
   const open = panel !== null && (panel.mode === "add" || panelGroup !== undefined);
 
-  async function handleDelete(group: MemberGroup) {
-    if (!canManage) return;
-    if (!window.confirm(`Delete the group "${group.name}"? Its members stay on the team.`)) {
-      return;
+  async function handleDelete() {
+    if (!canManage || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const result = await deleteMemberGroup(deleteTarget.id);
+      if (result.error) {
+        setDeleteError(result.error);
+        return;
+      }
+      setDeleteTarget(null);
+      setPanel(null);
+      router.refresh();
+    } catch {
+      setDeleteError("Could not delete the group. Please try again.");
+    } finally {
+      setDeleting(false);
     }
-    const result = await deleteMemberGroup(group.id);
-    if (result.error) {
-      window.alert(result.error);
-      return;
-    }
-    setPanel(null);
-    router.refresh();
   }
 
   return (
     // Group header separated from its cards, like the member table.
-    <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded border border-zinc-200 bg-zinc-100">
-      <aside className="flex min-h-0 flex-1 flex-col py-5">
-        <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-6 pb-4">
+    <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border border-zinc-200 bg-zinc-100 max-sm:border-x-0 sm:rounded">
+      <aside className="flex min-h-0 flex-1 flex-col pt-3 sm:py-5">
+        <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 pb-3 sm:px-6 sm:pb-4">
           <h2 className="text-base font-semibold text-zinc-900">Groups</h2>
           <span className="text-xs text-zinc-500 tabular-nums">{groups.length}</span>
           {canManage && <button
@@ -88,7 +98,7 @@ export function GroupsPanel({
             <Plus className="size-4" />
           </button>}
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">
+        <div className="flex min-h-0 flex-1 gap-3 px-3 py-3 max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-px-3 max-sm:overflow-x-auto sm:flex-col sm:overflow-y-auto sm:px-6 sm:py-4">
           {groups.length === 0 && (
             <EmptyState compact className="py-6">No groups yet.</EmptyState>
           )}
@@ -110,7 +120,7 @@ export function GroupsPanel({
                     setPanel({ mode: "view", groupId: group.id });
                   }
                 }}
-                className="flex w-full shrink-0 cursor-pointer flex-col items-start gap-2.5 rounded border border-zinc-300 bg-white px-3 py-4 text-left transition hover:border-zinc-400 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400"
+                className="flex w-full shrink-0 cursor-pointer flex-col items-start gap-2.5 rounded border border-zinc-300 bg-white px-3 py-4 text-left transition hover:border-zinc-400 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400 max-sm:basis-[85%] max-sm:snap-start max-sm:only:basis-full"
               >
                 <div className="flex w-full items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -163,7 +173,7 @@ export function GroupsPanel({
               </button>
               {canManage && <><button
                 type="button"
-                onClick={() => handleDelete(panelGroup)}
+                onClick={() => { setDeleteError(null); setDeleteTarget(panelGroup); }}
                 className="flex cursor-pointer items-center gap-1.5 rounded border border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-red-600 transition hover:border-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Delete
@@ -190,6 +200,17 @@ export function GroupsPanel({
           <GroupForm key="new" members={members} onDone={() => setPanel(null)} />
         )}
       </Modal>
+      {deleteTarget && (
+        <ConfirmDialog
+          open
+          title={`Delete the group "${deleteTarget.name}"?`}
+          message="Its members stay on the team."
+          pending={deleting}
+          error={deleteError}
+          onConfirm={handleDelete}
+          onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+        />
+      )}
     </div>
   );
 }

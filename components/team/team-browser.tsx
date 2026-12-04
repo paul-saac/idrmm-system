@@ -15,19 +15,23 @@ import {
 import { BLANK, InitialsAvatar, SelectAllCell, SelectCell } from "@/components/ui/list-table";
 import { FilterSelect } from "@/components/ui/filter-select";
 import { Modal, type ModalMenuItem } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { usePortal } from "@/components/portal/portal-context";
 import { MemberForm } from "@/components/team/member-form";
+import { AccountDetail } from "@/components/accounts/account-detail";
+import type { AccountRow } from "@/lib/accounts/data";
+import type { UserRole } from "@/lib/auth/roles";
 import { AssignmentsTable, MemberProfile } from "@/components/team/member-profile";
 import { GroupsPanel } from "@/components/team/member-groups";
 import {
   AvailabilityBadge,
+  tracksAvailability,
   describeAssignment,
   groupAssignmentsByWorker,
 } from "@/components/team/availability";
 import { addMembersToGroup, deleteWorkers } from "@/lib/workers/actions";
 import type {
   HoursWorked,
-  LinkableAccount,
   MemberGroup,
   Worker,
   WorkerAssignment,
@@ -44,7 +48,8 @@ type Panel =
   // in the open tab's category.
   | { mode: "add"; defaults?: { category: MemberCategory; employmentType: EmploymentType } }
   | { mode: "view"; memberId: number }
-  | { mode: "edit"; memberId: number };
+  | { mode: "edit"; memberId: number }
+  | { mode: "manage"; memberId: number };
 
 // What the footer counts on each tab — one of them, and more.
 const TAB_NOUN: Record<Tab, [one: string, many: string]> = {
@@ -197,16 +202,20 @@ export function TeamBrowser({
   hoursWorked,
   canManageMembers = true,
   canManageGroups = true,
+  accountRoleOptions = [],
+  isSuperAdmin = false,
 }: {
   members: Worker[];
   assignments: WorkerAssignment[];
   /** Project manager and foreman accounts a member can be linked to. */
-  accounts: LinkableAccount[];
+  accounts: AccountRow[];
   memberGroups: MemberGroup[];
   /** Everyone's recorded attendance, per project — their profiles. */
   hoursWorked: HoursWorked[];
   canManageMembers?: boolean;
   canManageGroups?: boolean;
+  accountRoleOptions?: UserRole[];
+  isSuperAdmin?: boolean;
 }) {
   const router = useRouter();
   const { basePath } = usePortal();
@@ -216,6 +225,8 @@ export function TeamBrowser({
   const [ascending, setAscending] = useState(true);
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<Worker[]>([]);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const canSelectMembers = canManageMembers || canManageGroups;
@@ -234,14 +245,16 @@ export function TeamBrowser({
     const q = query.trim().toLowerCase();
     const matches = members
       .filter((member) => {
-        const assigned = (openByWorker.get(member.id)?.length ?? 0) > 0;
-        if (availabilityFilter === "assigned" && !assigned) return false;
-        if (availabilityFilter === "available" && assigned) return false;
+        if (availabilityFilter !== "all" && tracksAvailability(member)) {
+          const assigned = (openByWorker.get(member.id)?.length ?? 0) > 0;
+          if (assigned !== (availabilityFilter === "assigned")) return false;
+        }
         return (
           !q ||
           member.fullName.toLowerCase().includes(q) ||
           (member.title ?? "").toLowerCase().includes(q) ||
           (member.contactNumber ?? "").toLowerCase().includes(q) ||
+          (member.contactEmail ?? "").toLowerCase().includes(q) ||
           (member.subcontractorCompany ?? "").toLowerCase().includes(q)
         );
       })
@@ -252,7 +265,6 @@ export function TeamBrowser({
   // A tab per category for employees (MEMBER_CATEGORIES' own order), then
   // every subcontractor together. Searching and filtering apply to every
   // tab, so the open one's count says how many of its members match.
-  const filtering = query.trim() !== "" || availabilityFilter !== "all";
   const groups = [
     ...MEMBER_CATEGORIES.map((category) => ({
       key: category.value as Tab,
@@ -269,6 +281,10 @@ export function TeamBrowser({
     members: filtered.filter((member) => inTab(member, group.key)),
   }));
   const activeGroup = groups.find((group) => group.key === tab) ?? groups[0];
+  const showAvailability = tracksAvailability(activeGroup.defaults);
+  const showEmail = activeGroup.key === "professional" || activeGroup.key === "subcontractors";
+  const showRowActions = activeGroup.key !== "management";
+  const filtering = query.trim() !== "" || (showAvailability && availabilityFilter !== "all");
   const total = activeGroup.members.length;
   // Everyone on the tab, whatever the search and filter hide — the
   // footer's "of".
@@ -281,7 +297,12 @@ export function TeamBrowser({
   const allChecked = total > 0 && selectedMembers.length === total;
   // Anyone with a login account (Management's project managers and
   // foremen) is managed in Accounts — never deleted from here.
-  const deletableSelected = selectedMembers.filter((member) => !isManagementMember(member));
+  const deletableSelected = selectedMembers.filter((member) => !isManagementMember(member) && !member.profileId);
+  const deleteOpenAssignments = deleteTargets.reduce(
+    (count, member) => count + (openByWorker.get(member.id)?.length ?? 0),
+    0,
+  );
+  const deleteLabel = deleteTargets.length === 1 ? deleteTargets[0].fullName : `${deleteTargets.length} members`;
 
   const accountById = useMemo(
     () => new Map(accounts.map((account) => [account.id, account])),
@@ -294,6 +315,9 @@ export function TeamBrowser({
     panel && panel.mode !== "add"
       ? members.find((member) => member.id === panel.memberId)
       : undefined;
+  const showManagementProfile = panelMember !== undefined && isManagementMember(panelMember);
+  const profileAccount = panelMember?.profileId ? accountById.get(panelMember.profileId) : undefined;
+  const editingAccount = panel?.mode === "manage" && canManageMembers && !!profileAccount && accountRoleOptions.includes(profileAccount.role);
   // The open member's current tasks and phases (not the projects they
   // run), by start date — the full list under their form.
   const panelOpenTasks = panelMember
@@ -345,7 +369,7 @@ export function TeamBrowser({
       { label: "Edit", onSelect: () => openPanel({ mode: "edit", memberId: member.id }) },
       member.profileId
         ? { label: "Manage in Accounts", onSelect: () => manageInAccounts(member) }
-        : { label: "Delete", destructive: true, onSelect: () => handleDelete([member]) },
+        : { label: "Delete", destructive: true, onSelect: () => requestDelete([member]) },
     ];
   }
 
@@ -366,39 +390,41 @@ export function TeamBrowser({
     router.refresh();
   }
 
-  async function handleDelete(targets: Worker[]) {
-    if (!canManageMembers) return;
-    const open = targets.reduce(
-      (sum, member) => sum + (openByWorker.get(member.id)?.length ?? 0),
-      0
-    );
-    const who = targets.length === 1 ? targets[0].fullName : `${targets.length} members`;
-    const message = open
-      ? `Remove ${who} from the team? They'll also be taken off ${open} open assignment${open === 1 ? "" : "s"}.`
-      : `Remove ${who} from the team?`;
-    if (!window.confirm(message)) return;
+  function requestDelete(targets: Worker[]) {
+    if (!canManageMembers || !targets.length) return;
+    setConfirmError(null);
+    setDeleteTargets(targets);
+  }
+
+  async function handleDelete() {
+    if (!canManageMembers || deleting || !deleteTargets.length) return;
     setDeleting(true);
-    const result = await deleteWorkers(targets.map((member) => member.id));
-    setDeleting(false);
-    if (result.error) {
-      setDeleteError(result.error);
-      return;
+    setConfirmError(null);
+    const ids = deleteTargets.map((member) => member.id);
+    try {
+      const result = await deleteWorkers(ids);
+      if (result.error) {
+        setConfirmError(result.error);
+        return;
+      }
+      setChecked(ids, false);
+      setDeleteTargets([]);
+      closePanel();
+      router.refresh();
+    } catch {
+      setConfirmError("Could not remove the selected members. Please try again.");
+    } finally {
+      setDeleting(false);
     }
-    setChecked(
-      targets.map((member) => member.id),
-      false
-    );
-    closePanel();
-    router.refresh();
   }
 
   return (
     // Groups starts at the top; the member toolbar belongs to the table column.
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-6 sm:p-8">
-      <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,2fr)] items-stretch gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+    <div className="flex min-w-0 shrink-0 flex-col gap-3 py-4 sm:min-h-0 sm:flex-1 sm:overflow-hidden sm:p-8">
+      <div className="grid min-w-0 items-stretch gap-4 sm:min-h-0 sm:flex-1 sm:grid-rows-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
         <GroupsPanel groups={memberGroups} members={members} canManage={canManageGroups} />
         <div className="flex min-h-0 min-w-0 flex-col gap-3">
-        <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-3 max-sm:px-3">
           <div className="flex min-w-0 items-baseline gap-2">
             <h2 className="text-base font-semibold text-zinc-900">{activeGroup.label}</h2>
             <span className="text-xs text-zinc-400 tabular-nums">{total}</span>
@@ -420,7 +446,7 @@ export function TeamBrowser({
                   </div>
                 )}
                 {canManageMembers && deletableSelected.length > 0 && (
-                  <button type="button" onClick={() => handleDelete(deletableSelected)} disabled={deleting} className={BULK_DELETE_BUTTON}>
+                  <button type="button" onClick={() => requestDelete(deletableSelected)} disabled={deleting} className={BULK_DELETE_BUTTON}>
                     <Trash2 className="size-4" />
                     Delete
                   </button>
@@ -434,12 +460,12 @@ export function TeamBrowser({
                 autoComplete="off"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name, role, number or company"
+            placeholder={showEmail ? "Search name, role, email or company" : "Search name, role, number or company"}
                 aria-label="Search members"
                 className="w-full rounded-md border border-zinc-200 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
               />
             </div>
-            <FilterSelect
+            {showAvailability && <FilterSelect
               label="Availability"
               value={availabilityFilter}
               options={[
@@ -447,7 +473,7 @@ export function TeamBrowser({
                 { value: "assigned", label: "Assigned" },
               ]}
               onChange={setAvailabilityFilter}
-            />
+            />}
           {canManageMembers && activeGroup.key !== "management" && (
             <button
               type="button"
@@ -461,11 +487,11 @@ export function TeamBrowser({
           </div>
         </div>
 
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-zinc-200 bg-white max-sm:border-x-0 sm:rounded-lg">
           {/* The open tab underlined in black; the
               gray line under them all an inset shadow, so a narrow screen
               can still scroll the tabs sideways. */}
-          <div role="tablist" aria-label="Team categories" className="flex shrink-0 gap-6 overflow-x-auto px-6 pt-4 shadow-[inset_0_-1px_0_var(--color-zinc-200)]">
+          <div role="tablist" aria-label="Team categories" className="flex shrink-0 gap-4 overflow-x-auto px-3 pt-4 shadow-[inset_0_-1px_0_var(--color-zinc-200)] sm:gap-6 sm:px-6">
             {groups.map((group) => {
               const active = group.key === activeGroup.key;
               return (
@@ -519,23 +545,20 @@ export function TeamBrowser({
             </div>
           ) : (
             <>
-              {/* Fill the available height; scroll rows inside the table
-                  while keeping its tabs, column headers and footer visible. */}
-              <div className="min-h-0 flex-1 overflow-auto">
-                {/* Fixed widths, so the columns stay put from tab to tab. */}
-                <table className="w-full min-w-5xl table-fixed text-left text-[13px] text-zinc-600">
-                  <colgroup>
+              <div className="overflow-x-auto sm:min-h-0 sm:flex-1 sm:overflow-auto">
+                <table className="w-full text-left text-[13px] text-zinc-600 max-sm:whitespace-nowrap sm:min-w-5xl sm:table-fixed">
+                  <colgroup className="max-sm:hidden">
                     {canSelectMembers && <col className="w-12" />}
                     <col className="w-64" />
                     <col className="w-48" />
                     <col className="w-40" />
-                    <col className="w-32" />
-                    <col />
-                    <col className="w-52" />
-                    <col className="w-14" />
+                    {showEmail && <col />}
+                    {showAvailability && <col className="w-32" />}
+                    {showAvailability && <><col /><col className="w-52" /></>}
+                    {showRowActions && <col className="w-14" />}
                   </colgroup>
                   <thead>
-                    <tr className="text-xs text-zinc-500 [&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-zinc-50 [&>th]:shadow-[inset_0_-1px_0_var(--color-zinc-200)]">
+                    <tr className="text-xs text-zinc-500 [&>th]:bg-zinc-50 [&>th]:shadow-[inset_0_-1px_0_var(--color-zinc-200)] sm:[&>th]:sticky sm:[&>th]:top-0 sm:[&>th]:z-10">
                       {canSelectMembers && <SelectAllCell
                         checked={allChecked}
                         indeterminate={selectedMembers.length > 0 && !allChecked}
@@ -563,12 +586,12 @@ export function TeamBrowser({
                       </th>
                       <th className={TH}>Role</th>
                       <th className={TH}>Contact number</th>
-                      <th className={TH}>Availability</th>
-                      <th className={TH}>Current task</th>
-                      <th className={TH}>Current project</th>
-                      <th className={TH}>
+                      {showEmail && <th className={TH}>Email</th>}
+                      {showAvailability && <th className={TH}>Availability</th>}
+                      {showAvailability && <><th className={TH}>Current task</th><th className={TH}>Current project</th></>}
+                      {showRowActions && <th className={TH}>
                         <span className="sr-only">Actions</span>
-                      </th>
+                      </th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
@@ -637,15 +660,16 @@ export function TeamBrowser({
                           <td className={`${TD} truncate text-zinc-700 tabular-nums`}>
                             {member.contactNumber || BLANK}
                           </td>
-                          <td className={TD}>
+                          {showEmail && <td className={`${TD} truncate`} title={member.contactEmail ?? undefined}>{member.contactEmail || BLANK}</td>}
+                          {showAvailability && <td className={TD}>
                             <AvailabilityBadge assigned={open.length > 0} />
-                          </td>
+                          </td>}
                           {/* One line each, so every row keeps the same
                               height — cut off with "…" (soonest-ending
                               first, so what they're on now leads); the
                               member's form lists them in full, and hovering
                               shows them too. */}
-                          <td
+                          {showAvailability && <><td
                             className={`${TD} truncate text-zinc-700`}
                             title={openTasks.map(describeAssignment).join("\n") || undefined}
                           >
@@ -687,13 +711,13 @@ export function TeamBrowser({
                                 )}
                               </span>
                             )}
-                          </td>
-                          <td className={`${TD} text-right`}>
+                          </td></>}
+                          {showRowActions && <td className={`${TD} text-right`}>
                             <RowMenu
                               label={`Actions for ${member.fullName}`}
                               items={rowMenuItems(member)}
                             />
-                          </td>
+                          </td>}
                         </tr>
                       );
                     })}
@@ -711,29 +735,11 @@ export function TeamBrowser({
           </div>
 
           <Modal
-            open={panel !== null}
+            key={editingAccount ? "account" : "member"}
+            open={panel?.mode === "add" || panelMember !== undefined}
             onClose={closePanel}
-            title={panelMember ? panelMember.fullName : "Add Member"}
-            menuItems={
-              canManageMembers && panelMember
-                ? isManagementMember(panelMember)
-                  ? [
-                      // Someone with a login account (Management's project
-                      // managers and foremen) is managed in Accounts.
-                      {
-                        label: "Manage in Accounts",
-                        onSelect: () => manageInAccounts(panelMember),
-                      },
-                    ]
-                  : [
-                      {
-                        label: "Delete",
-                        destructive: true,
-                        onSelect: () => handleDelete([panelMember]),
-                      },
-                    ]
-                : undefined
-            }
+            title={editingAccount ? "Manage account" : showManagementProfile ? "Profile Details" : panelMember ? panelMember.fullName : "Add Member"}
+            size={showManagementProfile ? "wide" : "default"}
           >
             {deleteError && (
               <p role="alert" className="mb-4 text-sm text-red-600">
@@ -748,11 +754,29 @@ export function TeamBrowser({
                 onCancel={closePanel}
               />
             )}
-            {(panel?.mode === "view" || (panel?.mode === "edit" && panelMember && isManagementMember(panelMember))) && panelMember && (
+            {panel && panelMember && showManagementProfile && (
+              profileAccount ? (
+                <AccountDetail
+                  key={`${profileAccount.id}-${editingAccount ? "manage" : "view"}`}
+                  account={profileAccount}
+                  accounts={accounts}
+                  roleOptions={accountRoleOptions}
+                  isSuperAdmin={isSuperAdmin}
+                  onClose={editingAccount ? () => setPanel({ mode: "view", memberId: panelMember.id }) : closePanel}
+                  readOnly={!editingAccount}
+                  projectBasePath={projectsHref}
+                  onManageAccount={canManageMembers && accountRoleOptions.includes(profileAccount.role)
+                    ? () => setPanel({ mode: "manage", memberId: panelMember.id }) : undefined}
+                />
+              ) : <p role="alert" className="text-sm text-red-600">Could not load this profile.</p>
+            )}
+            {panel?.mode === "view" && panelMember && !showManagementProfile && (
               <MemberProfile
                 member={panelMember}
                 linkedAccount={
-                  panelMember.profileId ? (accountById.get(panelMember.profileId) ?? null) : null
+                  profileAccount && (profileAccount.role === "foreman" || profileAccount.role === "project_manager")
+                    ? { id: profileAccount.id, name: `${profileAccount.firstName} ${profileAccount.lastName}`.trim(), email: profileAccount.email, role: profileAccount.role, active: profileAccount.status === "active" }
+                    : null
                 }
                 assignments={allByWorker.get(panelMember.id) ?? []}
                 groups={memberGroups
@@ -772,11 +796,10 @@ export function TeamBrowser({
                 member={panelMember}
                 onSuccess={closePanel}
                 onCancel={closePanel}
+                onDelete={panelMember.profileId ? undefined : () => requestDelete([panelMember])}
               >
-                {/* Edge to edge: -mx-6 takes back the modal body's own px-6. */}
+                {tracksAvailability(panelMember) && <>
                 <div aria-hidden="true" className="-mx-6 my-1 border-t border-zinc-200 sm:col-span-2" />
-                {/* Everything in the row's Current task, in full — by start
-                    date, with the project, dates and status. */}
                 <section className="flex flex-col gap-2 sm:col-span-2">
                   <h3 className="text-sm font-semibold text-zinc-900">Currently Task Assigned To</h3>
                   {panelOpenTasks.length === 0 ? (
@@ -785,9 +808,23 @@ export function TeamBrowser({
                     <AssignmentsTable assignments={panelOpenTasks} />
                   )}
                 </section>
+                </>}
               </MemberForm>
             )}
           </Modal>
+          {deleteTargets.length > 0 && (
+            <ConfirmDialog
+              open
+              title={`Remove ${deleteLabel} from the team?`}
+              message={deleteOpenAssignments > 0
+                ? `This also removes ${deleteOpenAssignments} open assignment${deleteOpenAssignments === 1 ? "" : "s"}.`
+                : "This action cannot be undone."}
+              pending={deleting}
+              error={confirmError}
+              onConfirm={handleDelete}
+              onCancel={() => { if (!deleting) setDeleteTargets([]); }}
+            />
+          )}
         </section>
         </div>
       </div>

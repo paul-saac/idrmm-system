@@ -18,6 +18,7 @@ export type Worker = {
   /** Their job, e.g. Foreman or Mason (stored as trade). */
   title: string | null;
   contactNumber: string | null;
+  contactEmail?: string | null;
   /** YYYY-MM-DD. */
   dateHired: string | null;
   /** The Team page's own table — see 0063_team_categories.sql. */
@@ -69,7 +70,7 @@ export type TaskWorkerAssignments = Record<number, number[]>;
  * for the same reason. See 0045_category_worker_assignments.sql. */
 export type CategoryWorkerAssignments = Record<number, number[]>;
 
-export async function listWorkers(): Promise<Worker[]> {
+export async function listWorkers({ includeContactEmail = false }: { includeContactEmail?: boolean } = {}): Promise<Worker[]> {
   const supabase = await createClient();
   // Keep the current roster account-backed. Deleted accounts leave their
   // worker record intact for history, but that record is no longer staff.
@@ -94,6 +95,7 @@ export async function listWorkers(): Promise<Worker[]> {
     fullName: account ? `${account.first_name} ${account.last_name}`.trim() || row.full_name : row.full_name,
     title: account ? (account.role === "foreman" ? "Foreman" : "Project Manager") : row.trade,
     contactNumber: row.contact_number ?? null,
+    ...(includeContactEmail ? { contactEmail: row.contact_email ?? null } : {}),
     dateHired: row.date_hired ?? null,
     // Before 0063 has run: a category from the title, an employee. A
     // retired one (laborer, until 0064 has run) falls back the same way.

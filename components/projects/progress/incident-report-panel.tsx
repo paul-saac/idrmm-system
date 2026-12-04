@@ -78,5 +78,5 @@ export function IncidentReportPanel({ projectId, context, active, onClose, onSub
   </form>
   <ModalFooter><button type="button" disabled={pending} onClick={onClose} className="rounded border border-zinc-200 px-4 py-2 text-sm">Cancel</button><button type="submit" form={formId} disabled={pending} className="rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{pending?"Submitting…":"Submit incident"}</button></ModalFooter>
  </>;
- return embedded ? body : <Modal open={active} onClose={()=>{if(!pending)onClose();}} title="Report Incident" variant="centered" size="wide" icon={<Flag className="size-5" />} className="compact-text">{body}</Modal>;
+ return embedded ? body : <Modal open={active} onClose={()=>{if(!pending)onClose();}} title="Report Incident" variant="centered" size="wide" icon={<Flag className="size-5" />} className="compact-text mobile-full-page">{body}</Modal>;
 }

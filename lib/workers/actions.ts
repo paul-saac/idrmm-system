@@ -43,22 +43,32 @@ async function safely(
 // A member's own fields from the Team page's form — First/Last Name are
 // stored as one full_name, Title as trade. An error message instead when
 // something can't be saved as typed.
-function readMemberFields(formData: FormData) {
+function readMemberFields(formData: FormData, creating = false) {
   const text = (key: string) => String(formData.get(key) ?? "").trim();
-  const fullName = [text("firstName"), text("lastName")].filter(Boolean).join(" ");
-  if (!fullName) return { error: "Name is required." };
+  const firstName = text("firstName");
+  const lastName = text("lastName");
+  const title = text("title");
   const contactNumber = text("contactNumber");
+  const dateHired = text("dateHired");
+  if (creating && (!firstName || !lastName || !title || !contactNumber || !dateHired)) {
+    return { error: "Enter the first name, last name, role, contact number, and date hired." };
+  }
+  const fullName = [firstName, lastName].filter(Boolean).join(" ");
+  if (!fullName) return { error: "Name is required." };
   if (contactNumber && !/^[0-9+()\-\s]{7,20}$/.test(contactNumber)) {
     return { error: "Enter a valid contact number." };
   }
-  const dateHired = text("dateHired");
   if (dateHired && !/^\d{4}-\d{2}-\d{2}$/.test(dateHired)) {
     return { error: "Enter a valid date hired." };
   }
-  const category = categoryForTitle(text("title")) ?? text("category");
+  const category = categoryForTitle(title) ?? text("category");
   if (!isMemberCategory(category)) return { error: "Pick a category." };
   if (category === "management" || text("profileId")) return { error: "Management accounts are managed through Accounts." };
   const subcontractor = text("employmentType") === "subcontractor";
+  const contactEmail = text("contactEmail");
+  if (contactEmail && (contactEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))) {
+    return { error: "Enter a valid email address." };
+  }
   const company = text("subcontractorCompany");
   if (subcontractor && !company) return { error: "Enter the subcontractor's company." };
   // A subcontractor's paid per contract, not by the hour.
@@ -84,8 +94,9 @@ function readMemberFields(formData: FormData) {
   return {
     fields: {
       full_name: fullName,
-      trade: text("title") || null,
+      trade: title || null,
       contact_number: contactNumber || null,
+      ...(formData.has("contactEmail") ? { contact_email: contactEmail || null } : {}),
       date_hired: dateHired || null,
       category,
       employment_type: subcontractor ? ("subcontractor" as const) : ("employee" as const),
@@ -279,7 +290,7 @@ export async function createWorker(
       return { error: "You are not authorized to manage the team." };
     }
 
-    const member = readMemberFields(formData);
+    const member = readMemberFields(formData, true);
     if (!member.fields) {
       return { error: member.error };
     }

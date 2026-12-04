@@ -3,8 +3,10 @@
 import { RequiredMark } from "@/components/ui/required-mark";
 import { useActionState, useEffect, useId, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ChevronDown, Folder } from "lucide-react";
-import { ModalFooter, ModalHeaderActions } from "@/components/ui/modal";
+import { Modal, ModalFooter, ModalHeaderActions } from "@/components/ui/modal";
+import { DatePicker } from "@/components/ui/date-picker";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   createEquipment,
@@ -16,8 +18,13 @@ import { EQUIPMENT_CATEGORIES } from "@/lib/equipment/categories";
 import type { EquipmentRow } from "@/lib/equipment/data";
 import { equipmentTaskDateRange, equipmentUseStatus } from "@/lib/equipment/usage-status";
 import { EquipmentUsageBadge } from "@/components/inventory/equipment-usage-badge";
+import { EquipmentConflictDialog } from "@/components/inventory/equipment-conflict-dialog";
+import { confirmEquipmentBooking } from "@/lib/equipment/tracking-actions";
+import type { EquipmentConflict } from "@/lib/equipment/tracking-types";
+import { shiftScheduleDate } from "@/lib/cost-estimate/schedule-dates";
 
 const initialState: EquipmentActionState = {};
+type TaskBooking = NonNullable<EquipmentRow["taskAssignments"]>[number];
 
 export function EquipmentForm({
   equipment,
@@ -32,6 +39,7 @@ export function EquipmentForm({
   readOnly?: boolean;
   basePath?: string;
 }) {
+  const router = useRouter();
   const [editing, setEditing] = useState(!equipment);
   const [serviceConfirm, setServiceConfirm] = useState(false);
   const [servicePending, setServicePending] = useState(false);
@@ -45,6 +53,30 @@ export function EquipmentForm({
   );
   const formId = useId();
   const taskAssignments = equipment?.status === "maintenance" ? [] : equipment?.taskAssignments ?? [];
+  const [booking, setBooking] = useState<TaskBooking | null>(null);
+  const [bookingThrough, setBookingThrough] = useState("");
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [bookingConflict, setBookingConflict] = useState<EquipmentConflict | null>(null);
+  const [savingBooking, setSavingBooking] = useState(false);
+  const canManageBookings = !readOnly || basePath === "/project-manager";
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+  const firstExtensionDate = booking?.endDate && booking.endDate >= today ? shiftScheduleDate(booking.endDate, 1) : today;
+
+  async function saveBooking(through: string | null) {
+    if (!equipment || !booking || savingBooking || !canManageBookings) return;
+    setBookingError(null);
+    setSavingBooking(true);
+    try {
+      const result = await confirmEquipmentBooking(booking.projectId, booking.itemKey, equipment.id, through);
+      if (result.conflict) setBookingConflict(result.conflict);
+      else if (result.error) setBookingError(result.error);
+      else { setBooking(null); router.refresh(); }
+    } catch {
+      setBookingError("Could not update the equipment booking. Please try again.");
+    } finally {
+      setSavingBooking(false);
+    }
+  }
   const nextServiceStatus = equipment?.status === "maintenance" ? "available" : "maintenance";
   const serviceLabel = nextServiceStatus === "maintenance" ? "Mark for maintenance" : "Mark as available";
   async function changeServiceStatus() {
@@ -195,7 +227,20 @@ export function EquipmentForm({
             {taskAssignments.map((task, index) => <tr key={`${task.projectId}-${task.itemKey}-${task.kind}-${index}`}>
               <td className="py-3 pr-3 pl-6 align-middle"><p className="break-words text-zinc-900">{task.taskName}</p>
                 {task.canViewProject === false ? <span className="text-xs text-zinc-500">{task.projectName}</span> : <Link className="text-xs text-zinc-500 hover:underline" href={`${basePath}/projects/${task.projectId}`}>{task.projectName}</Link>}</td>
-              <td className="px-3 py-3 align-middle text-xs leading-5 text-zinc-500">{equipmentTaskDateRange(task.startDate, task.endDate)}</td>
+              <td className="px-3 py-3 align-middle text-xs leading-5 text-zinc-500">
+                {equipmentTaskDateRange(task.startDate, task.endDate)}
+                {task.reservedThrough && <p>Reserved through {equipmentTaskDateRange(task.reservedThrough, task.reservedThrough)}</p>}
+                {task.beyondBooking && <p className="text-amber-700">Confirm availability</p>}
+                {task.overrunCleared && task.useStatus === "ongoing" && <p>Available after planned booking</p>}
+                {canManageBookings && task.useStatus === "ongoing" && task.canViewProject !== false && task.kind === "planned"
+                  && task.overrunCleared !== undefined && task.endDate && (
+                  <button type="button" className="cursor-pointer text-left font-medium text-zinc-800 underline hover:text-zinc-500" onClick={() => {
+                    setBooking(task);
+                    setBookingThrough(task.reservedThrough && task.reservedThrough >= today ? task.reservedThrough : "");
+                    setBookingError(null);
+                  }}>Update booking</button>
+                )}
+              </td>
               <td className="py-3 pr-6 pl-3 text-right align-middle"><EquipmentUsageBadge status={task.useStatus} /></td>
             </tr>)}
           </tbody>
@@ -235,6 +280,21 @@ export function EquipmentForm({
           {pending ? "Saving..." : "Save"}
         </button>}
       </ModalFooter>
+      <Modal open={!!booking} title="Update equipment booking" onClose={() => { if (!savingBooking) setBooking(null); }} variant="centered" size="small">
+        {booking && <div className="flex flex-col gap-3 text-sm">
+          <p className="font-medium">{booking.projectName} › {booking.taskName}</p>
+          <p className="text-zinc-600">Extend the booking if the equipment is still needed. Otherwise, confirm it is available after the planned dates.</p>
+          <label htmlFor={`${formId}-booking-through`} className="text-xs font-medium">Reserve through</label>
+          <DatePicker id={`${formId}-booking-through`} ariaLabel="Reserve through" value={bookingThrough} onChange={setBookingThrough} min={firstExtensionDate} disabled={savingBooking} floating />
+          {bookingError && <p role="alert" className="text-xs text-red-600">{bookingError}</p>}
+        </div>}
+        <ModalFooter>
+          <button type="button" className="cursor-pointer rounded border border-zinc-200 px-3 py-2 text-sm disabled:opacity-50" disabled={savingBooking} onClick={() => setBooking(null)}>Cancel</button>
+          <button type="button" className="cursor-pointer rounded border border-zinc-200 px-3 py-2 text-sm disabled:opacity-50" disabled={savingBooking} onClick={() => void saveBooking(null)}>Confirm available</button>
+          <button type="button" className="cursor-pointer rounded bg-zinc-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={!bookingThrough || savingBooking} onClick={() => void saveBooking(bookingThrough)}>{savingBooking ? "Saving…" : "Save extension"}</button>
+        </ModalFooter>
+      </Modal>
+      <EquipmentConflictDialog conflict={bookingConflict} onClose={() => setBookingConflict(null)} />
       <ConfirmDialog open={serviceConfirm} title={nextServiceStatus === "maintenance" ? "Mark for maintenance?" : "Mark as available?"}
         message={nextServiceStatus === "available" ? "Confirm that repairs or servicing are complete and this equipment is ready to be assigned."
           : equipment?.status === "assigned" ? "This removes all task assignments across projects and takes the equipment out of service. Saved progress and cost records are kept."

@@ -1,4 +1,8 @@
-import type { WorkerAssignment } from "@/lib/workers/data";
+import type { Worker, WorkerAssignment } from "@/lib/workers/data";
+
+export function tracksAvailability({ category, employmentType }: Pick<Worker, "category" | "employmentType">) {
+  return employmentType === "employee" && (category === "management" || category === "skilled");
+}
 
 /** A member is Assigned while on any open task or phase (see
  * WorkerAssignment), Available otherwise — a tinted pill. */

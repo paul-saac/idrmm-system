@@ -285,7 +285,7 @@ function LaborToday({
           const fixed = worker.employmentType === "subcontractor";
           return <li key={worker.id} data-progress-resource="labor" className={LABOR_COLUMNS}>
             <div className="col-span-2 flex min-w-0 flex-col sm:col-span-1">
-              <span className={RESOURCE_LABEL}>Worker</span>
+              <span className={RESOURCE_LABEL}>{fixed ? "Subcontractor" : "Worker"}</span>
               <div className={`${RESOURCE_READONLY} gap-2`}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate" title={worker.fullName}>{worker.fullName}{worker.title && <span className="ml-1.5 text-xs text-zinc-400">{worker.title}</span>}</p>
@@ -2301,7 +2301,7 @@ export function ProgressTrackingModalContent({
       )}
 
       {!readOnly && (
-        <div className={`flex min-w-0 flex-col divide-y divide-zinc-200 lg:overflow-y-auto ${editingLog ? "outline-dashed outline-1 -outline-offset-1 outline-zinc-900" : ""}`}>
+        <div className={`daily-progress-form flex min-w-0 flex-col divide-y divide-zinc-200 lg:overflow-y-auto ${editingLog ? "outline-dashed outline-1 -outline-offset-1 outline-zinc-900" : ""}`}>
           {/* Today's own record — an override of today. Each field's figure
               is the total with today over planned, live. */}
           <section className={`flex flex-col gap-4 px-6 py-5 ${nextLogSectionBg()}`}>
@@ -2320,7 +2320,7 @@ export function ProgressTrackingModalContent({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 sm:gap-y-5">
             <Field
               htmlFor="progress-quantity"
               label={editingLog || workDate !== today ? "Quantity completed" : "Quantity completed today"}
@@ -2799,12 +2799,36 @@ export function ProgressTrackingModalContent({
       </aside>
 
       {!readOnly && projectId && incidentContext && <>
-        <Modal open={incidentsOpen || reportingIncident} onClose={()=>{if(reportingIncident){setReportingIncident(false);setIncidentsOpen(true);}else setIncidentsOpen(false);}} title={reportingIncident ? "Report Incident" : "Incidents"} description={reportingIncident ? undefined : incidentContext.name} variant="centered" size="wide" icon={<Flag className="size-5" />}>
+        <Modal open={incidentsOpen || reportingIncident} onClose={()=>{if(reportingIncident){setReportingIncident(false);setIncidentsOpen(true);}else setIncidentsOpen(false);}} title={reportingIncident ? "Report Incident" : "Incidents"} description={reportingIncident ? undefined : incidentContext.name} variant="centered" size="wide" icon={<Flag className="size-5" />} className="mobile-full-page">
           {reportingIncident ? <IncidentReportPanel embedded projectId={projectId} context={incidentContext} active onClose={()=>{setReportingIncident(false);setIncidentsOpen(true);}} onSubmitted={() => { setReportingIncident(false); setIncidentsOpen(true); setIncidentRefresh(value=>value+1); }} /> : <>
           <div className="-mx-6 -my-5">
 
             {incidentsError && <p role="alert" className="px-6 py-5 text-sm text-red-600">{incidentsError}</p>}
-            <div className="max-h-[45dvh] overflow-auto"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-zinc-50 text-xs text-zinc-500"><tr>{["Date","Incident Type","Reported Date and Time","Reported By","Status"].map(title=><th key={title} className="px-6 py-3 font-medium">{title}</th>)}</tr></thead><tbody>{incidents.map(incident=><tr key={incident.id} onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="cursor-pointer border-t border-zinc-200 hover:bg-zinc-50"><td className="px-6 py-3 text-zinc-500">{formatDay(incident.occurred_on)}</td><td className="px-6 py-3"><button type="button" onClick={()=>{setIncidentsOpen(false);setSelectedIncidentId(incident.id);}} className="text-left">{incidentTitle(incident)}</button></td><td className="whitespace-nowrap px-6 py-3 text-zinc-500">{incidentReportedDate(incident.created_at)}</td><td className="px-6 py-3 text-zinc-600">{incident.reporter_name || "Project member"}</td><td className="px-3 py-2.5"><span className={`rounded px-2 py-0.5 text-xs ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span></td></tr>)}{!incidents.length && !incidentsError && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-zinc-400">No incidents reported for this task.</td></tr>}</tbody></table></div>
+            <div className="sm:max-h-[45dvh] sm:overflow-auto">
+              <table className="w-full text-left text-xs sm:min-w-[640px] sm:text-sm">
+                <thead className="bg-zinc-50 text-xs text-zinc-500">
+                  <tr>{["Date", "Incident Type", "Reported Date and Time", "Reported By", "Status"].map((title, index) => (
+                    <th key={title} scope="col" className={`px-4 py-3 font-medium sm:px-6 ${index > 1 ? "hidden sm:table-cell" : ""}`}>{title}</th>
+                  ))}</tr>
+                </thead>
+                <tbody>
+                  {incidents.map(incident => (
+                    <tr key={incident.id} onClick={() => { setIncidentsOpen(false); setSelectedIncidentId(incident.id); }} className="cursor-pointer border-t border-zinc-200 hover:bg-zinc-50">
+                      <td className="whitespace-nowrap px-4 py-3 text-zinc-500 sm:px-6">{formatDay(incident.occurred_on)}</td>
+                      <td className="px-4 py-3 wrap-break-word sm:px-6">
+                        <button type="button" onClick={event => { event.stopPropagation(); setIncidentsOpen(false); setSelectedIncidentId(incident.id); }} className="text-left">{incidentTitle(incident)}</button>
+                      </td>
+                      <td className="hidden whitespace-nowrap px-6 py-3 text-zinc-500 sm:table-cell">{incidentReportedDate(incident.created_at)}</td>
+                      <td className="hidden px-6 py-3 text-zinc-600 sm:table-cell">{incident.reporter_name || "Project member"}</td>
+                      <td className="hidden px-3 py-2.5 sm:table-cell">
+                        <span className={`rounded px-2 py-0.5 text-xs ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span>
+                      </td>
+                    </tr>
+                  ))}
+                  {!incidents.length && !incidentsError && <tr><td colSpan={5} className="px-6 py-8 text-center text-sm text-zinc-400">No incidents reported for this task.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </div>
           <ModalFooter><button type="button" onClick={()=>{setIncidentsOpen(false);setReportingIncident(true);}} className="rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white">Report Incident</button><button type="button" onClick={()=>setIncidentsOpen(false)} className="rounded border border-zinc-200 px-4 py-2 text-sm">Close</button></ModalFooter>
         </>}

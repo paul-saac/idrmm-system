@@ -21,7 +21,8 @@ export type EquipmentRow = {
   lastReturnedAt: string | null;
   createdAt: string;
   taskAssignments?: { projectId: number; projectName: string; itemKey: string; taskName: string; canViewProject?: boolean; kind: "planned" | "in_use";
-    startDate: string | null; endDate: string | null; useStatus: EquipmentTaskUseStatus }[];
+    startDate: string | null; endDate: string | null; useStatus: EquipmentTaskUseStatus;
+    reservedThrough?: string | null; overrunCleared?: boolean; beyondBooking?: boolean }[];
   assignmentLoadError?: boolean;
 };
 
@@ -83,7 +84,7 @@ export async function listEquipment(): Promise<EquipmentRow[]> {
   const equipmentIds = data.map(row => row.id);
   if (!equipmentIds.length) return [];
   const [plans, assignments, catalogSummary] = await Promise.all([
-    supabase.from("equipment_task_plans").select("project_id,item_key,equipment_id").in("equipment_id", equipmentIds),
+    supabase.from("equipment_task_plans").select("project_id,item_key,equipment_id,reserved_through,overrun_cleared").in("equipment_id", equipmentIds),
     supabase.from("equipment_assignments").select("id,equipment_id,project_id").in("equipment_id", equipmentIds).is("returned_at", null),
     supabase.rpc("equipment_catalog_assignment_summary"),
   ]);
@@ -130,8 +131,9 @@ export async function listEquipment(): Promise<EquipmentRow[]> {
     const projectName = projectNameById.get(plan.project_id);
     if (!work || !projectName) continue;
     const list = workByEquipment.get(plan.equipment_id) ?? [];
+    const useStatus = equipmentTaskUseStatus(work.startDate, work.endDate, asOf, work.progress);
     list.push({projectId: plan.project_id, projectName, itemKey: plan.item_key, ...work, kind: "planned",
-      useStatus: equipmentTaskUseStatus(work.startDate, work.endDate, asOf, work.progress)});
+      useStatus, reservedThrough: plan.reserved_through, overrunCleared: plan.overrun_cleared});
     workByEquipment.set(plan.equipment_id, list);
   }
   const assignmentById = new Map((assignments.data ?? []).map(row => [row.id, row]));
@@ -156,7 +158,11 @@ export async function listEquipment(): Promise<EquipmentRow[]> {
   if (!catalogSummary.error && Array.isArray(catalogSummary.data)) {
     for (const summary of catalogSummary.data) {
       const list = workByEquipment.get(summary.equipmentId) ?? [];
-      if (!list.some(work => work.projectId === summary.projectId && work.itemKey === summary.itemKey)) {
+      const existing = list.find(work => work.projectId === summary.projectId && work.itemKey === summary.itemKey);
+      if (existing) {
+        // Use the same saved-progress rule that releases the booking in the database.
+        existing.useStatus = summary.useStatus;
+      } else {
         list.push({projectId: summary.projectId, projectName: summary.projectName, itemKey: summary.itemKey,
           taskName: summary.taskName, startDate: summary.startDate, endDate: summary.endDate,
           useStatus: summary.useStatus, kind: "planned", canViewProject: summary.canViewProject});
@@ -173,8 +179,12 @@ export async function listEquipment(): Promise<EquipmentRow[]> {
     const assignmentLoadError = Boolean(plans.error || assignments.error || projects.error
       || relevantProjectIds.some(projectId => failedProjectIds.has(projectId))
       || (placements.error && (assignments.data ?? []).some(assignment => assignment.equipment_id === row.id)));
-    return {...toEquipmentRow(row, projectNameById),
-      taskAssignments: row.status === "maintenance" ? [] : workByEquipment.get(row.id) ?? [], assignmentLoadError};
+    const taskAssignments = row.status === "maintenance" ? [] : (workByEquipment.get(row.id) ?? []).map(work => ({
+      ...work,
+      beyondBooking: work.useStatus === "ongoing" && !!work.endDate && work.endDate < asOf
+        && (!work.reservedThrough || work.reservedThrough < asOf) && !work.overrunCleared,
+    }));
+    return { ...toEquipmentRow(row, projectNameById), taskAssignments, assignmentLoadError };
   });
 }
 

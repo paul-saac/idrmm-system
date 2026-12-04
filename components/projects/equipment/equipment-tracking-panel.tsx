@@ -3,11 +3,11 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, X } from "lucide-react";
+import { Search, TriangleAlert, X } from "lucide-react";
 import { loadEquipmentTracking, saveEquipmentPlans } from "@/lib/equipment/tracking-actions";
-import { ModalFooter } from "@/components/ui/modal";
+import { Modal, ModalFooter } from "@/components/ui/modal";
 import { EquipmentConflictDialog } from "@/components/inventory/equipment-conflict-dialog";
-import type { EquipmentConflict, EquipmentTracking } from "@/lib/equipment/tracking-types";
+import type { EquipmentBookingWarning, EquipmentConflict, EquipmentTracking } from "@/lib/equipment/tracking-types";
 
 const button = "cursor-pointer rounded border border-zinc-200 px-3 py-2 text-sm hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -33,6 +33,7 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
     if (initialData) setData(initialData);
   }
   const [conflict, setConflict] = useState<EquipmentConflict | null>(null);
+  const [warnings, setWarnings] = useState<EquipmentBookingWarning[]>([]);
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [search, setSearch] = useState("");
@@ -54,11 +55,13 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
   function togglePlan(id: number) {
     setDraftIds(selectedIds.includes(id) ? selectedIds.filter((value) => value !== id) : [...selectedIds, id]);
   }
-  async function savePlans() {
+  async function savePlans(availabilityChecked = false) {
     if (!data || !itemKey || pending) return;
+    setWarnings([]);
     setPending(true); onPendingChange?.(true); setError(undefined);
     try {
-      const result = await saveEquipmentPlans(projectId, itemKey, selectedIds, plans.map((p) => p.equipmentId));
+      const result = await saveEquipmentPlans(projectId, itemKey, selectedIds, plans.map((p) => p.equipmentId), availabilityChecked);
+      if (result.warnings?.length) { setWarnings(result.warnings); return; }
       if (result.error) { setError(result.conflict ? undefined : result.error); setConflict(result.conflict ?? null); return; }
       const next: EquipmentTracking = { ...data, plans: [
         ...data.plans.filter((p) => p.itemKey !== itemKey),
@@ -74,6 +77,22 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
   }
   return <section className="flex flex-col gap-4">
     <EquipmentConflictDialog conflict={conflict} onClose={() => setConflict(null)} />
+    <Modal open={warnings.length > 0} onClose={() => setWarnings([])} title="Confirm equipment availability" variant="centered" size="small">
+      <div className="flex gap-2 text-sm text-amber-800">
+        <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <p>These bookings have ended, but the work is still ongoing. Check that the equipment is free for your selected dates.</p>
+      </div>
+      <ul className="mt-3 divide-y divide-zinc-200 border-y border-zinc-200 text-sm">
+        {warnings.map(({ equipment, task, project }, index) => <li key={index} className="py-2">
+          <p className="font-medium">{equipment}</p>
+          <p className="text-xs text-zinc-500">{project ? `${project} › ` : ""}{task}</p>
+        </li>)}
+      </ul>
+      <ModalFooter>
+        <button type="button" className={button} onClick={() => setWarnings([])}>Cancel</button>
+        <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white" onClick={() => savePlans(true)}>Equipment is available</button>
+      </ModalFooter>
+    </Modal>
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <p className="text-sm text-zinc-500">Assign company tools and equipment to this task. Overlapping assignments cannot be saved.</p>
       <div className="relative">
@@ -141,7 +160,7 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
     {!readOnly && <ModalFooter>
       <div className="flex justify-end gap-3">
         <button type="button" className={button} disabled={pending} onClick={onClose}>Cancel</button>
-        <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={pending} onClick={savePlans}>{pending ? "Saving…" : "Save"}</button>
+        <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={pending} onClick={() => savePlans()}>{pending ? "Saving…" : "Save"}</button>
       </div>
     </ModalFooter>}
   </section>;

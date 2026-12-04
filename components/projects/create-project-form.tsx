@@ -1,12 +1,13 @@
 "use client";
 
 import { RequiredMark } from "@/components/ui/required-mark";
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useId, useRef } from "react";
 import { ChevronDown } from "lucide-react";
 import { createProject, type ProjectActionState } from "@/lib/projects/actions";
 import type { AccountRow } from "@/lib/accounts/data";
 import { projectElsewhere } from "@/lib/accounts/availability";
 import { DatePicker } from "@/components/ui/date-picker";
+import { ModalFooter } from "@/components/ui/modal";
 import { AllocatedBudgetInput } from "./allocated-budget-input";
 import { ProjectLocationField } from "./project-location-field";
 
@@ -32,6 +33,7 @@ export function CreateProjectForm({
     createProject,
     initialState
   );
+  const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const eligibleProjectManagers = projectManagers.filter(
     (account) => account.status === "active" && !account.invitationPending
@@ -52,6 +54,7 @@ export function CreateProjectForm({
 
   return (
     <form
+      id={formId}
       ref={formRef}
       action={formAction}
       autoComplete="off"
@@ -199,20 +202,21 @@ export function CreateProjectForm({
         )}
       </div>
 
-      <div className="flex items-center gap-3 sm:col-span-2">
+      <ModalFooter>
+        {state.error && (
+          <p role="alert" className="mr-auto text-sm text-red-600">
+            {state.error}
+          </p>
+        )}
         <button
           type="submit"
+          form={formId}
           disabled={pending}
           className="rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending ? "Creating..." : "Create project"}
         </button>
-        {state?.error && (
-          <p role="alert" className="text-sm text-red-600">
-            {state.error}
-          </p>
-        )}
-      </div>
+      </ModalFooter>
     </form>
   );
 }

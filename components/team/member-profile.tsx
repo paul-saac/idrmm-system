@@ -1,7 +1,7 @@
 "use client";
 
 import { EmptyState } from "@/components/ui/empty-state";
-import { AvailabilityBadge } from "@/components/team/availability";
+import { AvailabilityBadge, tracksAvailability } from "@/components/team/availability";
 import { WEEKDAY_LABELS, formatHours } from "@/lib/workers/schedule";
 import { toIsoDate } from "@/lib/task-progress/calculate";
 import type { LinkableAccount, Worker, WorkerAssignment } from "@/lib/workers/data";
@@ -154,10 +154,14 @@ export function MemberProfile({
           )}
           <dt className="text-zinc-500">Groups</dt>
           <dd className="text-zinc-900">{groups.length > 0 ? groups.join(", ") : "—"}</dd>
-          <dt className="text-zinc-500">Availability</dt>
-          <dd>
-            <AvailabilityBadge assigned={open.length > 0} />
-          </dd>
+          {tracksAvailability(member) && (
+            <>
+              <dt className="text-zinc-500">Availability</dt>
+              <dd>
+                <AvailabilityBadge assigned={open.length > 0} />
+              </dd>
+            </>
+          )}
         </dl>
         {onEdit && (
           <button
@@ -170,14 +174,14 @@ export function MemberProfile({
         )}
       </div>
 
-      <section className="flex flex-col gap-2">
+      {tracksAvailability(member) && <section className="flex flex-col gap-2">
         <h3 className="text-sm font-semibold text-zinc-900">Assignments</h3>
         {open.length + ended.length === 0 ? (
           <EmptyState compact className="text-sm text-zinc-400">No assignments yet.</EmptyState>
         ) : (
           <AssignmentsTable assignments={[...open, ...ended]} />
         )}
-      </section>
+      </section>}
     </div>
   );
 }

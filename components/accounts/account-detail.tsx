@@ -78,6 +78,15 @@ function formatDate(iso: string | null, withTime = false) {
 
 type Section = "details" | "role" | "password" | "access";
 
+function ProfileField({ label, value, wide = false }: { label: string; value: string; wide?: boolean }) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-1.5 select-none ${wide ? "sm:col-span-2" : ""}`}>
+      <span className={LABEL}>{label}</span>
+      <p className="wrap-break-word rounded-md border border-zinc-200 bg-zinc-100 px-3 py-2 text-sm text-zinc-700">{value || "—"}</p>
+    </div>
+  );
+}
+
 /**
  * One account's own window (a row on Manage Accounts): edit their name
  * and email, change their role, reset their password or set one, sign
@@ -91,6 +100,9 @@ export function AccountDetail({
   roleOptions,
   isSuperAdmin,
   onClose,
+  readOnly = false,
+  onManageAccount,
+  projectBasePath = "/admin/projects",
 }: {
   account: AccountRow;
   /** Everyone listed — the hand-over picks come from here. */
@@ -99,6 +111,9 @@ export function AccountDetail({
   roleOptions: UserRole[];
   isSuperAdmin: boolean;
   onClose: () => void;
+  readOnly?: boolean;
+  onManageAccount?: () => void;
+  projectBasePath?: string;
 }) {
   const router = useRouter();
   const [detail, setDetail] = useState<Detail>(() => ({
@@ -131,6 +146,7 @@ export function AccountDetail({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (readOnly) return;
     let cancelled = false;
     getAccountDetail(account.id).then((result) => {
       if (cancelled) return;
@@ -144,7 +160,7 @@ export function AccountDetail({
     return () => {
       cancelled = true;
     };
-  }, [account.id, version]);
+  }, [account.id, version, readOnly]);
 
   async function run(
     section: Section,
@@ -294,7 +310,7 @@ export function AccountDetail({
           </div>
           <p className="truncate text-sm text-zinc-500">{account.email}</p>
         </div>
-        <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-2">
+        {!readOnly && <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-2">
         {!active && (
           <button
             type="button"
@@ -325,7 +341,7 @@ export function AccountDetail({
             {busy === "delete" ? <span className="inline-flex items-center gap-2"><Loader2 aria-hidden className="size-4 animate-spin" />Deleting...</span> : "Delete permanently"}
           </button>
         )}
-        </div>
+        </div>}
       </div>
 
       <dl className="-mx-6 grid grid-cols-1 border-b border-zinc-200 sm:grid-cols-3">
@@ -336,7 +352,7 @@ export function AccountDetail({
         <div className="border-zinc-200 px-6 py-3 sm:border-l">
           <dt className="text-[11px] text-zinc-400">Last sign-in</dt>
           <dd className="mt-0.5 text-sm text-zinc-900">
-            {account.lastSignInAt ? formatDate(account.lastSignInAt, true) : "Never"}
+            {account.lastSignInAt ? formatDate(account.lastSignInAt, true) : readOnly && !onManageAccount ? "—" : "Never"}
           </dd>
         </div>
         <div className="border-zinc-200 px-6 py-3 sm:border-l">
@@ -353,6 +369,11 @@ export function AccountDetail({
           </h3>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
+          {readOnly ? <>
+            <ProfileField label="First name" value={account.firstName} />
+            <ProfileField label="Last name" value={account.lastName} />
+            <ProfileField label="Email address" value={account.email} wide />
+          </> : <>
           <label className="flex flex-col gap-1.5">
             <span className={LABEL}>First name<RequiredMark /></span>
             <input value={firstName} onChange={(e) => setFirstName(e.target.value)} className={INPUT} />
@@ -365,18 +386,19 @@ export function AccountDetail({
             <span className={LABEL}>Email address<RequiredMark /></span>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={INPUT} />
           </label>
+          </>}
         </div>
         {note("details")}
       </section>
 
-      {roleOptions.length > 1 && (
+      {(readOnly || roleOptions.length > 1) && (
         <section className="flex flex-col gap-3 px-6 py-5 lg:border-l lg:border-zinc-200">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
               Roles
             </h3>
           </div>
-          <label className="flex flex-col gap-1.5">
+          {readOnly ? <ProfileField label="Role" value={roleLabel(account.role)} /> : <label className="flex flex-col gap-1.5">
             <span className={LABEL}>Role<RequiredMark /></span>
             <span className="relative">
               <select value={role} onChange={(e) => setRole(e.target.value as UserRole)} aria-label="Role" className={`${INPUT} cursor-pointer appearance-none pr-9`}>
@@ -384,17 +406,17 @@ export function AccountDetail({
               </select>
               <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-zinc-400" />
             </span>
-          </label>
+          </label>}
           {note("role")}
         </section>
       )}
       </div>
 
       {/* The sections below keep the existing account controls and data. */}
-      <div className="-mx-6 border-t border-zinc-200" />
+      {!readOnly && <div className="-mx-6 border-t border-zinc-200" />}
 
       {/* Password & sign-in */}
-      <section className="flex flex-col gap-2 py-5">
+      {!readOnly && <section className="flex flex-col gap-2 py-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
@@ -471,7 +493,7 @@ export function AccountDetail({
           </>
         )}
         {note("password")}
-      </section>
+      </section>}
 
       {loadError && (
         <p role="alert" className="text-sm text-red-600">
@@ -493,7 +515,7 @@ export function AccountDetail({
               {detail.projects.map((project) => (
                 <li key={project.id}>
                   <Link
-                    href={`/admin/projects/${project.id}`}
+                    href={`${projectBasePath}/${project.id}`}
                     className="flex items-center gap-3 rounded-md px-2 py-2 text-sm transition hover:bg-zinc-50"
                   >
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-500">
@@ -553,7 +575,28 @@ export function AccountDetail({
         <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
           Access
         </h3>
-        {canManageAccess ? (
+        {readOnly ? (
+          account.profileAccess === null ? (
+            <p role="alert" className="text-sm text-red-600">Could not load project access.</p>
+          ) : account.profileAccess?.length ? (
+            <table className="w-full border border-zinc-200 text-left text-sm">
+              <thead className="bg-zinc-50 text-xs text-zinc-500">
+                <tr><th className="px-3 py-2 font-medium">Project</th><th className="w-40 px-3 py-2 font-medium">Access</th></tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200 border-t border-zinc-200">
+                {account.profileAccess.map(project => (
+                  <tr key={project.id}>
+                    <td className="px-3 py-3">
+                      <p className="font-medium text-zinc-900">{project.name}</p>
+                      {project.location && <p className="mt-0.5 text-xs text-zinc-500">{project.location}</p>}
+                    </td>
+                    <td className="px-3 py-3 text-xs whitespace-nowrap text-zinc-600">{project.level === "edit" ? "View & edit" : "View only"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <EmptyState compact className="text-sm text-zinc-400">No project access to display.</EmptyState>
+        ) : canManageAccess ? (
           <ProjectAccessEditor
             key={account.id}
             accountId={account.id}
@@ -574,12 +617,14 @@ export function AccountDetail({
             {message.text}
           </p>
         )}
-        <button type="button" disabled={busy !== null} onClick={onClose} className={SECONDARY}>Cancel</button>
-        <button type="button" disabled={busy !== null} onClick={handleSave} className={PRIMARY}>
+        <button type="button" disabled={busy !== null} onClick={onClose} className={SECONDARY}>{readOnly ? "Close" : "Cancel"}</button>
+        {readOnly ? onManageAccount && (
+          <button type="button" onClick={onManageAccount} className={PRIMARY}>Manage account</button>
+        ) : <button type="button" disabled={busy !== null} onClick={handleSave} className={PRIMARY}>
           {busy === "save" ? "Saving..." : "Save"}
-        </button>
+        </button>}
       </ModalFooter>
-      <ConfirmDialog open={deleteOpen} title="Delete account permanently"
+      {!readOnly && <><ConfirmDialog open={deleteOpen} title="Delete account permanently"
         message={`Permanently delete ${name}'s account? This cannot be undone.`}
         confirmLabel="Delete permanently" pending={busy === "delete"} error={deleteError}
         onConfirm={handlePermanentDelete} onCancel={() => { if (busy !== "delete") setDeleteOpen(false); }} />
@@ -671,7 +716,7 @@ export function AccountDetail({
             </button>
           </div>
         </div>
-      </Modal>
+      </Modal></>}
     </div>
   );
 }

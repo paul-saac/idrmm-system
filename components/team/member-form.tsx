@@ -9,12 +9,9 @@ import {
 } from "@/lib/workers/actions";
 import type { Worker } from "@/lib/workers/data";
 import { ModalFooter } from "@/components/ui/modal";
-import { SuggestionInput } from "@/components/ui/suggestion-input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { DEFAULT_WORK_HOURS, WEEKDAY_LABELS } from "@/lib/workers/schedule";
 import {
-  TITLE_SUGGESTIONS,
-  categoryForTitle,
   type EmploymentType,
   type MemberCategory,
 } from "@/lib/workers/presets";
@@ -38,7 +35,7 @@ function splitFullName(fullName: string) {
 }
 
 /**
- * Add or edit one Team member — name, role (typable, with suggestions),
+ * Add or edit one Team member — name, role,
  * a subcontractor's company, contact number, date hired, and a skilled
  * worker's Default Rate and Working Days (what their hours on a task cost
  * — see the progress window's attendance). Their category and type aren't
@@ -52,6 +49,7 @@ export function MemberForm({
   defaults,
   onSuccess,
   onCancel,
+  onDelete,
   children,
 }: {
   member?: Worker;
@@ -60,11 +58,13 @@ export function MemberForm({
   defaults?: { category: MemberCategory; employmentType: EmploymentType };
   onSuccess: () => void;
   onCancel: () => void;
+  onDelete?: () => void;
   /** Shown after the fields — e.g. the member's current tasks
    * (TeamBrowser). Spans its own columns. */
   children?: React.ReactNode;
 }) {
   const action = member ? updateWorker.bind(null, member.id) : createWorker;
+  const creating = !member;
   const [state, formAction, pending] = useActionState(action, initialState);
   const formId = useId();
   const initialName = splitFullName(member?.fullName ?? "");
@@ -102,11 +102,12 @@ export function MemberForm({
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${formId}-last`} className={LABEL}>
-          Last Name
+          Last Name{creating && <RequiredMark />}
         </label>
         <input
           id={`${formId}-last`}
           name="lastName"
+          required={creating}
           value={lastName}
           onChange={(e) => setLastName(e.target.value)}
           className={FIELD}
@@ -115,12 +116,13 @@ export function MemberForm({
 
       <div className={`flex flex-col gap-1.5 ${subcontractor ? "" : "sm:col-span-2"}`}>
         <label htmlFor={`${formId}-title`} className={LABEL}>
-          Role
+          Role{creating && <RequiredMark />}
         </label>
-        <SuggestionInput
-          suggestions={TITLE_SUGGESTIONS.filter(title => categoryForTitle(title) !== "management")}
+        <input
           id={`${formId}-title`}
           name="title"
+          required={creating}
+          autoComplete="off"
           defaultValue={member?.title ?? ""}
           className={FIELD}
         />
@@ -141,24 +143,26 @@ export function MemberForm({
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${formId}-contact`} className={LABEL}>
-          Contact Number
+          Contact Number{creating && <RequiredMark />}
         </label>
         <input
           id={`${formId}-contact`}
           name="contactNumber"
           type="tel"
+          required={creating}
           defaultValue={member?.contactNumber ?? ""}
           className={FIELD}
         />
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${formId}-hired`} className={LABEL}>
-          Date Hired
+          Date Hired{creating && <RequiredMark />}
         </label>
         <DatePicker
           id={`${formId}-hired`}
           name="dateHired"
           ariaLabel="Date hired"
+          required={creating}
           defaultValue={member?.dateHired ?? ""}
           className={FIELD}
         />
@@ -213,6 +217,12 @@ export function MemberForm({
         </div>
       )}
 
+      {(subcontractor || category === "professional") && (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${formId}-email`} className={LABEL}>Email</label>
+          <input id={`${formId}-email`} name="contactEmail" type="email" maxLength={254} defaultValue={member?.contactEmail ?? ""} className="rounded border border-zinc-200 px-3 py-2 text-sm" />
+        </div>
+      )}
       {children}
 
       {/* Along the modal's bottom edge, however long the form — that bar
@@ -230,6 +240,16 @@ export function MemberForm({
         >
           Cancel
         </button>
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={pending}
+            className="cursor-pointer rounded border border-red-200 px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+          >
+            Delete
+          </button>
+        )}
         <button
           type="submit"
           form={`${formId}-form`}

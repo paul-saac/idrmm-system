@@ -56,6 +56,15 @@ export function SheetsSection({
   const [error, setError] = useState<string | null>(initialError);
   const [canManage, setCanManage] = useState(initialCanManage);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const phoneLayout = window.matchMedia?.("(width < 40rem)");
+    if (!phoneLayout) return;
+    const clearHiddenSearch = (event: MediaQueryListEvent) => {
+      if (event.matches) setQuery("");
+    };
+    phoneLayout.addEventListener("change", clearHiddenSearch);
+    return () => phoneLayout.removeEventListener("change", clearHiddenSearch);
+  }, []);
   const [discipline, setDiscipline] = useState("");
   const [group, setGroup] = useState<"drawings" | "documents">("drawings");
   const [handledInsightRequest, setHandledInsightRequest] = useState<number | undefined>(undefined);
@@ -190,29 +199,29 @@ export function SheetsSection({
       <FileText className="size-4 text-zinc-400" /><span className="text-sm font-medium">Sheets</span><span className="ml-auto flex shrink-0 items-center gap-1 text-sm font-medium text-zinc-700">Documents<ChevronRight className={`size-4 transition-transform ${open ? "rotate-90" : ""}`} /></span>
     </button>
     {open && <div className="border-t border-zinc-200">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-      <div role="tablist" aria-label="Document section" className="relative inline-grid grid-cols-2 rounded border border-zinc-200 bg-zinc-100 p-1">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3.5 sm:px-5">
+      <div role="tablist" aria-label="Document section" className="relative grid grid-cols-2 rounded border border-zinc-200 bg-zinc-100 p-1 max-sm:-mx-3 max-sm:w-[calc(100%+1.5rem)] max-sm:rounded-none max-sm:border-x-0 sm:inline-grid">
         <span
           aria-hidden
           className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded bg-white shadow-2xs transition-transform duration-250 ease-out ${group === "documents" ? "translate-x-full" : "translate-x-0"}`}
         />
-        {(["drawings", "documents"] as const).map(value => <button key={value} role="tab" type="button" aria-selected={group === value} onClick={() => setGroup(value)} className={`relative z-10 cursor-pointer rounded px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 ${group === value ? "text-zinc-900" : "text-zinc-500 hover:text-zinc-900"}`}>{value === "drawings" ? "Construction Drawings" : "Project Documents"}</button>)}
+        {(["drawings", "documents"] as const).map(value => <button key={value} role="tab" type="button" aria-selected={group === value} onClick={() => setGroup(value)} className={`relative z-10 cursor-pointer rounded px-2 py-1.5 text-xs font-medium transition-colors duration-200 sm:px-3.5 ${group === value ? "text-zinc-900" : "text-zinc-500 hover:text-zinc-900"}`}>{value === "drawings" ? "Construction Drawings" : "Project Documents"}</button>)}
       </div>
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-        <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-zinc-400" /><input aria-label="Search sheets" placeholder="Search reference or document" className={`${input} !w-64 pl-9`} value={query} onChange={e => setQuery(e.target.value)} /></div>
-        {group === "drawings" && <span className="relative inline-block "><select aria-label="Drawing discipline" className={`${input} !w-auto appearance-none pr-9`} value={discipline} onChange={e => setDiscipline(e.target.value)}><option value="">All disciplines</option>{DISCIPLINES.map(d => <option key={d}>{d}</option>)}</select><ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" /></span>}
+      <div className="ml-auto flex w-full min-w-0 items-center justify-end gap-1.5 sm:w-auto sm:flex-wrap sm:gap-3">
+        <div className="relative hidden sm:block"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-zinc-400" /><input aria-label="Search sheets" placeholder="Search reference or document" className={`${input} !w-64 pl-9`} value={query} onChange={e => setQuery(e.target.value)} /></div>
+        {group === "drawings" && <span className="relative inline-block min-w-0 flex-1 sm:flex-none"><select aria-label="Drawing discipline" className={`${input} appearance-none truncate max-sm:px-2 max-sm:pr-6 max-sm:text-xs sm:w-auto sm:pr-9`} value={discipline} onChange={e => setDiscipline(e.target.value)}><option value="">All disciplines</option>{DISCIPLINES.map(d => <option key={d}>{d}</option>)}</select><ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-zinc-500 sm:right-3 sm:size-4" /></span>}
         <div
           role="group"
           aria-label="Document view"
-          className="relative grid grid-cols-2 rounded border border-zinc-200 bg-white p-1"
+          className="relative grid shrink-0 grid-cols-2 rounded border border-zinc-200 bg-white p-1"
         >
           <span
             aria-hidden
             className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded bg-zinc-100 transition-transform duration-200 ease-out ${view === "grid" ? "translate-x-full" : "translate-x-0"}`}
           />
-          {(["list", "grid"] as const).map(mode => <button key={mode} type="button" aria-label={mode === "list" ? "List view" : "Grid view"} aria-pressed={view === mode} onClick={() => setView(mode)} className={`relative z-10 cursor-pointer rounded p-1.5 transition-colors duration-150 ${view === mode ? "text-zinc-900" : "text-zinc-400 hover:text-zinc-700"}`}>{mode === "list" ? <List className="size-4" /> : <LayoutGrid className="size-4" />}</button>)}
+          {(["list", "grid"] as const).map(mode => <button key={mode} type="button" aria-label={mode === "list" ? "List view" : "Grid view"} aria-pressed={view === mode} onClick={() => setView(mode)} className={`relative z-10 cursor-pointer rounded p-1 transition-colors duration-150 sm:p-1.5 ${view === mode ? "text-zinc-900" : "text-zinc-400 hover:text-zinc-700"}`}>{mode === "list" ? <List className="size-3.5 sm:size-4" /> : <LayoutGrid className="size-3.5 sm:size-4" />}</button>)}
         </div>
-        {canManage && <ProjectWriteButton className={`${button} flex items-center gap-2 bg-zinc-900 text-white`} onClick={() => { setUpload({}); setUploadStage("original"); setDocumentType(group === "drawings" ? "drawing" : "bom"); setSignedDocument(false); setFormError(null); }}><Plus className="size-4" />Add document</ProjectWriteButton>}
+        {canManage && <ProjectWriteButton aria-label="Add document" className={`${button} flex shrink-0 items-center gap-1.5 whitespace-nowrap bg-zinc-900 text-white max-sm:px-2 max-sm:text-xs sm:gap-2`} onClick={() => { setUpload({}); setUploadStage("original"); setDocumentType(group === "drawings" ? "drawing" : "bom"); setSignedDocument(false); setFormError(null); }}><Plus aria-hidden className="size-3.5 sm:size-4" /><span className="sm:hidden">Add</span><span className="hidden sm:inline">Add document</span></ProjectWriteButton>}
       </div>
       </div>
       <div key={`${group}-${view}`} className="tab-content-enter">
@@ -227,7 +236,42 @@ export function SheetsSection({
           </button>)}
           {!visible.length && <EmptyState className="col-span-full p-8 text-center text-sm text-zinc-400">{sheets.length ? "No documents match this category or search." : "No documents uploaded yet."}</EmptyState>}
         </div>
-      ) : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-y border-zinc-200 bg-zinc-50 text-xs text-zinc-500"><tr>{["Reference / Document", "Version", group === "drawings" ? "Discipline" : "Document category", "Stage", "Uploaded by", "Date Uploaded"].map(h => <th key={h} className="px-5 py-3 font-medium">{h}</th>)}</tr></thead><tbody className="divide-y divide-zinc-100">{visible.map(s => <tr key={s.id} className="hover:bg-zinc-50"><td className="px-5 py-4"><button onClick={() => inspect(s.id)} className="flex items-center gap-3 text-left"><DocumentThumbnail key={`${s.id}-list`} url={documentFileUrl(projectId, s.id)} pdf={s.file_path.endsWith(".pdf")} title={s.title} cache={thumbnailCache} /><span><span className="block font-medium">{s.sheet_number}</span><span className="block text-xs text-zinc-500">{s.title}</span></span></button></td><td className="px-5 py-4">{formatVersion(s.revision)}</td><td className="px-5 py-4">{group === "drawings" ? s.discipline : DOCUMENT_TYPES[s.document_type]}</td><td className="px-5 py-4">{s.stage === "as_built" ? "As-built" : s.stage === "original" ? "Original" : "Revision"}</td><td className="px-5 py-4">{s.submitted_name}</td><td className="whitespace-nowrap px-5 py-4 text-xs text-zinc-500">{date(s.created_at)}</td></tr>)}{!visible.length && <tr><td colSpan={6} className="p-8 text-center text-zinc-400"><EmptyState>{sheets.length ? "No documents match this category or search." : "No documents uploaded yet."}</EmptyState></td></tr>}</tbody></table></div>}
+      ) : (
+        <div className="sm:overflow-x-auto">
+          <table className="w-full text-left text-sm max-sm:[&_tr>*:not(:first-child)]:hidden">
+            <thead className="border-y border-zinc-200 bg-zinc-50 text-xs text-zinc-500">
+              <tr>
+                {["Reference / Document", "Version", group === "drawings" ? "Discipline" : "Document category", "Stage", "Uploaded by", "Date Uploaded"].map(heading => (
+                  <th key={heading} scope="col" className="px-3 py-3 font-medium max-sm:whitespace-nowrap sm:px-5">{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {visible.map(sheet => (
+                <tr key={sheet.id} className="hover:bg-zinc-50">
+                  <td className="p-0">
+                    <button type="button" onClick={() => inspect(sheet.id)} className="flex w-full items-center gap-3 px-3 py-3 text-left sm:px-5 sm:py-4">
+                      <DocumentThumbnail key={`${sheet.id}-list`} url={documentFileUrl(projectId, sheet.id)} pdf={sheet.file_path.endsWith(".pdf")} title={sheet.title} cache={thumbnailCache} />
+                      <span className="min-w-0 wrap-break-word">
+                        <span className="block font-medium">{sheet.sheet_number}</span>
+                        <span className="block text-xs text-zinc-500">{sheet.title}</span>
+                      </span>
+                    </button>
+                  </td>
+                  <td className="px-5 py-4">{formatVersion(sheet.revision)}</td>
+                  <td className="px-5 py-4">{group === "drawings" ? sheet.discipline : DOCUMENT_TYPES[sheet.document_type]}</td>
+                  <td className="px-5 py-4">{sheet.stage === "as_built" ? "As-built" : sheet.stage === "original" ? "Original" : "Revision"}</td>
+                  <td className="px-5 py-4">{sheet.submitted_name}</td>
+                  <td className="whitespace-nowrap px-5 py-4 text-xs text-zinc-500">{date(sheet.created_at)}</td>
+                </tr>
+              ))}
+              {!visible.length && (
+                <tr><td colSpan={6} className="p-8 text-center text-zinc-400"><EmptyState>{sheets.length ? "No documents match this category or search." : "No documents uploaded yet."}</EmptyState></td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
       </div>
     </div>}
     <Modal open={!!upload} onClose={() => { if (!pending) setUpload(null); }} title={upload?.previous ? `New revision — ${upload.previous.sheet_number}` : "Add document"} size="wide">

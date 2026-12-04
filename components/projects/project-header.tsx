@@ -210,7 +210,7 @@ export function ProjectHeader({
 
       </div>
 
-      <div data-project-stats className="mt-3.5 grid grid-cols-1 divide-y divide-zinc-400 border-y border-zinc-400 bg-zinc-200 sm:grid-cols-2 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+      <div data-project-stats className="mt-3.5 grid grid-cols-1 divide-zinc-400 border-y border-zinc-400 bg-zinc-200 sm:grid-cols-2 sm:divide-y lg:grid-cols-5 lg:divide-x lg:divide-y-0">
         <Stat
           label="Overall progress"
           value={<span className="whitespace-nowrap tabular-nums">{progress.toFixed(2)}%</span>}

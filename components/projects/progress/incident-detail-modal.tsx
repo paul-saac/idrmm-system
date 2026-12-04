@@ -79,9 +79,9 @@ function IncidentDetails({ projectId, projectName, id, result, onClose, onDelete
       {result.error ? (
         <p role="alert" className="text-sm text-red-600">{result.error}</p>
       ) : incident ? (
-        <article className="space-y-4">
-          <ModalHeaderActions><div className="mr-3 text-right text-xs leading-relaxed text-zinc-500"><span className="block font-medium">Reported date:</span><span>{incidentReportedDate(incident.created_at)}</span></div></ModalHeaderActions>
-          <ModalHeaderAddon><span className={`rounded px-2 py-0.5 text-xs font-medium ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span></ModalHeaderAddon>
+        <article className="incident-report-details space-y-4">
+          <ModalHeaderActions><div className="text-right text-xs leading-relaxed text-zinc-500 max-sm:max-w-24 max-sm:text-[10px] sm:mr-3"><span className="block font-medium">Reported date:</span><span>{incidentReportedDate(incident.created_at)}</span></div></ModalHeaderActions>
+          <ModalHeaderAddon><span className={`whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium max-sm:px-1.5 max-sm:text-[10px] ${incident.closeout ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{incidentStatus(incident)}</span></ModalHeaderAddon>
           {incidentReportSections(incident).map(group=><section key={group.title} className="overflow-hidden rounded border border-zinc-200"><h3 className="bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-700">{group.title}</h3><div className="overflow-x-auto"><table className="w-full table-fixed text-left text-sm">{group.columns.length===3&&<thead className="bg-zinc-50 text-xs text-zinc-500"><tr>{group.columns.map(column=><th key={column} className="px-4 py-2 font-medium">{column}</th>)}</tr></thead>}<tbody>{group.rows.map((row,index)=><tr key={index} className="border-t border-zinc-200">{row.map((value,i)=><td key={i} className={`break-words whitespace-pre-wrap px-4 py-2.5 ${group.columns.length===2&&i===0?"w-[32%] text-xs text-zinc-500":"text-zinc-800"}`}>{value}</td>)}</tr>)}</tbody></table></div></section>)}
           <section className="overflow-hidden rounded border border-zinc-200">
             <h3 className="bg-zinc-100 px-4 py-2.5 text-sm font-semibold text-zinc-700">Attachments</h3>
@@ -119,10 +119,10 @@ function IncidentDetails({ projectId, projectName, id, result, onClose, onDelete
       ) : null}
 
       <ModalFooter>
-        <div className="flex w-full flex-wrap items-center justify-end gap-3">
+        <div className="flex w-full items-center justify-end gap-2 sm:flex-wrap sm:gap-3">
           <div><ProjectWriteButton type="button" onClick={() => setConfirmingDelete(true)} disabled={!incident} className="rounded bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700 disabled:opacity-40">Delete</ProjectWriteButton></div>
           {incident && !incident.closeout && canClose && <ProjectWriteButton type="button" onClick={onCloseout} className="rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white">Close incident</ProjectWriteButton>}
-          <div><button type="button" onClick={downloadReport} disabled={!incident||downloading} className="inline-flex items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{downloading?<Loader2 className="size-4 animate-spin"/>:<FileDown className="size-4"/>}{downloading?"Creating report...":"Download as a report"}</button></div>
+          <div><button type="button" aria-label={downloading ? "Creating report" : "Download as a report"} onClick={downloadReport} disabled={!incident||downloading} className="inline-flex items-center gap-1.5 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 sm:gap-2">{downloading?<Loader2 aria-hidden className="size-4 animate-spin"/>:<FileDown aria-hidden className="size-4"/>}<span className="sm:hidden">{downloading ? "Creating…" : "Download"}</span><span className="hidden sm:inline">{downloading ? "Creating report..." : "Download as a report"}</span></button></div>
         </div>
       </ModalFooter>
 
@@ -184,7 +184,7 @@ export function IncidentDetailModal({ projectId, projectName = "", id, result, o
   }
 
   return (
-    <Modal open={id !== null} onClose={dismiss} title={closing ? "Close incident" : formatIncidentDate(effectiveResult?.incident?.occurred_on)} icon={closing ? <ClipboardCheck className="size-5" /> : <Flag className="size-5" />} description={!closing && effectiveResult?.incident ? `Reported by ${effectiveResult.incident.reporter_name || "Project member"}` : undefined} variant="centered" size="wide" headerClassName="[&_h2]:text-base [&_p]:text-xs">
+    <Modal open={id !== null} onClose={dismiss} title={closing ? "Close incident" : formatIncidentDate(effectiveResult?.incident?.occurred_on)} icon={closing ? <ClipboardCheck className="size-5" /> : <Flag className="size-5" />} description={!closing && effectiveResult?.incident ? `Reported by ${effectiveResult.incident.reporter_name || "Project member"}` : undefined} variant="centered" size="wide" className="mobile-full-page incident-detail-modal" headerClassName="[&_h2]:text-base [&_p]:text-xs">
       {id !== null && effectiveResult === null && (
         <div role="status" aria-label="Loading incident report" className="space-y-4">
           <span className="sr-only">Loading incident report</span>

@@ -28,6 +28,7 @@ export type AccountRow = {
   detailPreview: Pick<AccountDetail, "projects" | "activity">;
   /** Preloaded project access settings so the Access section renders immediately. */
   accessPreview?: ProjectAccessSettings;
+  profileAccess?: { id: number; name: string; location: string | null; level: "view" | "edit" }[] | null;
 };
 
 /** One project someone runs or ran, for their account's detail window. */
@@ -283,30 +284,35 @@ async function accountDetailPreviews(
 }
 
 /**
- * Lists profiles for the given roles. Relies on the "Admins can view all
- * profiles" RLS policy — only callable with an authenticated admin/super
- * admin session, which the calling page already enforces.
+ * Lists profiles visible to the current session. Team profiles preload the
+ * effective access list, scoped by the viewer's project access in the database.
  */
 export async function listAccountsByRole(
-  roles: UserRole[]
+  roles: UserRole[],
+  { teamView }: { teamView?: "admin" | "field" } = {},
 ): Promise<AccountRow[]> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
+  const query = supabase
     .from("profiles")
     .select("id, email, first_name, last_name, role, status, created_at, invitation_pending")
     .in("role", roles)
     .order("created_at", { ascending: false });
+  const { data, error } = await (teamView === "field" ? query.eq("status", "active").eq("invitation_pending", false) : query);
 
   if (error || !data) return [];
 
-  const [assignedByAccount, signIns, previews] = await Promise.all([
+  const [assignedByAccount, signIns, previews, profileAccess] = await Promise.all([
     mapAssignedProjects(supabase),
-    lastSignIns(supabase),
+    teamView === "field" ? new Map<string, string | null>() : lastSignIns(supabase),
     accountDetailPreviews(supabase, data),
+    teamView ? Promise.all(data.map(async (account) => {
+      const result = await supabase.rpc("team_profile_project_access", { p_profile_id: account.id });
+      return result.error ? null : result.data;
+    })) : undefined,
   ]);
 
-  return data.map((row) => {
+  return data.map((row, index) => {
     const preview = previews.get(row.id);
     return {
       id: row.id,
@@ -323,7 +329,8 @@ export async function listAccountsByRole(
       detailPreview: preview
         ? { projects: preview.projects, activity: preview.activity }
         : { projects: [], activity: [] },
-      accessPreview: preview?.access,
+      accessPreview: teamView === "field" ? undefined : preview?.access,
+      profileAccess: profileAccess?.[index],
     };
   });
 }

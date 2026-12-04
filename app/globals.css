@@ -971,10 +971,17 @@ dialog .empty-state-illustration {
 
 /* Phone layouts share the desktop workflows and permissions. */
 @media (max-width: 639px) {
+  html,
+  body {
+    overflow-x: clip;
+    overscroll-behavior: none;
+  }
+
+  :has(> [data-portal-navigation]) {
+    flex-direction: column;
+  }
   [data-portal-navigation] {
-    position: fixed;
-    inset: auto 0 0;
-    z-index: 40;
+    order: 1;
     width: 100%;
     height: calc(64px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -1008,10 +1015,19 @@ dialog .empty-state-illustration {
     transition: none;
   }
   [data-portal-navigation] + div {
+    min-height: 0;
     min-width: 0;
-    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+  [data-portal-navigation] + div > main,
+  [data-portal-navigation] + div > .project-workspace {
+    overflow-x: hidden;
+    overscroll-behavior: none;
   }
   [data-portal-navigation] + div > main { padding-inline: 16px; }
+  [data-portal-navigation] + div > .team-page {
+    padding-inline: 0;
+    overflow-y: auto;
+  }
   .portal-page-header { flex-shrink: 0; }
   .portal-page-header h1 { font-size: 18px; }
   .portal-page-header p { font-size: 12px; }
@@ -1029,12 +1045,15 @@ dialog .empty-state-illustration {
     white-space: nowrap;
   }
   [data-project-primary-actions] svg { width: 12px; height: 12px; flex-shrink: 0; }
-  [data-project-stats] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  [data-project-stats] > * { border-bottom: 1px solid var(--color-zinc-400); }
-  [data-project-stats] > :nth-child(odd) { border-right: 1px solid var(--color-zinc-400); }
-  [data-project-stats] > :last-child { grid-column: 1 / -1; border: 0; }
-  [data-project-stats] > :nth-last-child(2) { border-bottom: 1px solid var(--color-zinc-400); }
-  [data-project-stats] > * > :nth-child(2) { font-size: 16px; line-height: 24px; }
+  [data-project-stats] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+    background-color: var(--color-zinc-400);
+  }
+  [data-project-stats] > * { background-color: var(--color-zinc-200); }
+  [data-project-stats] > :last-child { grid-column: 1 / -1; }
+  [data-project-stats] > * > * { font-size: 11px; line-height: 1.4; }
+  [data-project-stats] > * > :nth-child(2) { font-size: 14px; line-height: 20px; }
 
   [data-gantt-toolbar] { row-gap: 8px; }
   [data-gantt-toolbar] button { min-height: 44px; min-width: 44px; }
@@ -1078,4 +1097,86 @@ dialog .empty-state-illustration {
   .progress-log-workspace [data-progress-resource="cost"] { grid-template-columns: minmax(0, 1fr); }
   .progress-log-workspace [data-progress-resource] > div > div:has(> input),
   .progress-log-workspace [data-progress-resource] > div > div.bg-zinc-100\/70 { min-height: 44px; }
+
+  .idrmm-modal.mobile-full-page {
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  :is(.daily-progress-modal, .mobile-full-page) > div > .modal-footer {
+    gap: 8px;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  :is(.daily-progress-modal, .mobile-full-page) > div > .modal-footer button {
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .daily-progress-modal > div > .modal-heading {
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .daily-progress-modal > div > .modal-heading button { min-height: 36px; min-width: 32px; }
+  .daily-progress-modal [data-progress-summary-collapsed] {
+    display: grid;
+    grid-template-columns: 100% 80%;
+    grid-template-rows: minmax(0, 1fr);
+    justify-content: start;
+    overflow: clip;
+    background-color: white;
+  }
+  .daily-progress-modal [data-progress-summary-collapsed] > :is(.daily-progress-form, .progress-summary) {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .daily-progress-modal [data-progress-summary-collapsed] > .progress-summary {
+    display: flex;
+    min-width: 0;
+    border-top: 0;
+    border-left: 1px solid var(--color-zinc-200);
+    background-color: white;
+  }
+  .daily-progress-modal [data-progress-summary-collapsed="true"] > .progress-summary { visibility: hidden; }
+  .daily-progress-modal [data-progress-summary-collapsed="false"] > .daily-progress-form { translate: -80%; }
+  .daily-progress-modal [data-progress-summary-collapsed="false"] > .progress-summary { translate: -100%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .daily-progress-modal [data-progress-summary-animated="true"] > .daily-progress-form {
+      transition: translate 180ms ease-out;
+    }
+    .daily-progress-modal [data-progress-summary-animated="true"] > .progress-summary {
+      transition: translate 180ms ease-out, visibility 180ms;
+    }
+  }
+  .daily-progress-form > section { gap: 12px; padding: 14px 12px; }
+  .daily-progress-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  .daily-progress-form textarea,
+  .daily-progress-form select:not([data-calendar-dropdown]) {
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .daily-progress-form [data-progress-resource] { row-gap: 8px; }
+  .daily-progress-form [data-progress-resource] > div > div:has(> input),
+  .daily-progress-form [data-progress-resource] > div > div.bg-zinc-100\/70 { min-height: 34px; }
+
+  .incident-detail-modal > div > .modal-heading {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+  .incident-detail-modal .modal-heading .modal-heading-title { flex: 1 1 auto; }
+  .incident-detail-modal .modal-heading-title > span { width: 26px; height: 26px; margin-right: 4px; }
+  .incident-detail-modal .modal-heading-title > span svg { width: 14px; height: 14px; }
+  .incident-detail-modal .modal-heading-title h2 { font-size: 13px; white-space: nowrap; }
+  .incident-detail-modal .modal-heading-title h2 + div { margin-left: 4px; }
+  .incident-detail-modal .modal-heading-title > div > div { flex-wrap: nowrap; }
+  .incident-detail-modal .modal-heading-title p { font-size: 10px; }
+  .incident-detail-modal > div > .modal-heading button { min-width: 32px; min-height: 36px; }
+  .incident-detail-modal > div > .modal-heading + div:has(.incident-report-details) { padding: 12px; }
 }
