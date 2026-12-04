@@ -7,7 +7,7 @@ import { ProgressLogSyncProvider, useProgressLogSync } from "./progress/progress
 import { SheetsSection } from "@/components/projects/sheets/sheets-section";
 import type { listSheets } from "@/lib/sheets/actions";
 
-import { useActionState, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useActionState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -69,10 +69,7 @@ import {
 } from "@/components/projects/equipment/equipment-record-view";
 import { ProgressExpensesView } from "@/components/projects/expenses/progress-expenses-view";
 import type { ProgressExpense } from "@/lib/expenses/progress";
-import type {
-  MaterialsOverviewCounts,
-  ProgressMaterialUsage,
-} from "@/lib/materials/data";
+import type { ProgressMaterialUsage } from "@/lib/materials/data";
 import type { MaterialRecord } from "@/lib/materials/records";
 import type { MaterialRequestDetail } from "@/lib/material-requests/data";
 import type { EquipmentRequestDetail } from "@/lib/equipment-requests/data";
@@ -268,8 +265,7 @@ function ProjectDetailContent({
   projectManagers,
   foremen,
   costEstimate: serverCostEstimate,
-  materialsCounts,
-  materialPurchases = [],
+  materialPurchases,
   isAssignedProjectManager,
   materialRecords,
   recentMaterialUsage,
@@ -303,8 +299,7 @@ function ProjectDetailContent({
   projectManagers: AccountRow[];
   foremen: AccountRow[];
   costEstimate: CostEstimate;
-  materialsCounts: MaterialsOverviewCounts;
-  materialPurchases?: MaterialPurchase[];
+  materialPurchases: MaterialPurchase[];
   isAssignedProjectManager: boolean;
   /** Every material the project has, each once — planned, used, in
    * stock (buildMaterialRecords) — the Materials tab's Material record. */
@@ -471,25 +466,16 @@ function ProjectDetailContent({
     : undefined;
   const [materialsRecordView, setMaterialsRecordView] =
     useState<MaterialsRecordView>(landOnRequests ? "requests" : "materials");
-  const [liveStocks, setLiveStocks] = useState<MaterialStockItem[] | null>(null);
-
-  const currentMaterialStocks = useMemo(() => {
-    if (liveStocks && liveStocks.length > 0) return liveStocks;
-    return computeMaterialStocks(materialPurchases, recentMaterialUsage);
-  }, [liveStocks, materialPurchases, recentMaterialUsage]);
-
-  const effectiveMaterialsCounts = useMemo(() => {
-    if (!liveStocks || liveStocks.length === 0) {
-      return materialsCounts;
-    }
-    const summary = summarizeMaterialStocks(liveStocks);
-    return {
-      totalMaterials: Math.max(materialRecords.length, summary.totalMaterials),
-      availableMaterials: summary.availableMaterials,
-      lowStockMaterials: summary.lowStockMaterials,
-      consumedMaterials: summary.outOfStockMaterials,
-    };
-  }, [liveStocks, materialsCounts, materialRecords.length]);
+  const initialMaterialStocks = useMemo(
+    () => computeMaterialStocks(materialPurchases, recentMaterialUsage),
+    [materialPurchases, recentMaterialUsage]
+  );
+  const [liveStocks, setLiveStocks] = useState<{ source: MaterialStockItem[]; stocks: MaterialStockItem[] } | null>(null);
+  const currentMaterialStocks = liveStocks?.source === initialMaterialStocks ? liveStocks.stocks : initialMaterialStocks;
+  const updateMaterialStocks = useCallback((stocks: MaterialStockItem[]) => {
+    setLiveStocks({ source: initialMaterialStocks, stocks });
+  }, [initialMaterialStocks]);
+  const materialStockCounts = useMemo(() => summarizeMaterialStocks(currentMaterialStocks), [currentMaterialStocks]);
 
   const materialsRecordRef = useRef<HTMLDivElement>(null);
   // The page's own scrolling area — everything here scrolls in it.
@@ -759,7 +745,7 @@ function ProjectDetailContent({
           project={project}
           savingProject={savingProject}
           baselines={liveBaselines.baselines ?? []}
-          canRunCompletionSimulation={canEditProject && (isAdmin || basePath === "/project-manager")}
+          canRunCompletionSimulation={canEditProject}
           categories={costEstimate.categories}
           taskRecords={taskProgressToday}
           categoryRecords={categoryProgressToday}
@@ -813,7 +799,7 @@ function ProjectDetailContent({
           // every material in the project.
           <div className="flex flex-col gap-6">
             <MaterialsOverviewView
-              counts={effectiveMaterialsCounts}
+              counts={materialStockCounts}
               requests={materialRequests}
               recentUsage={recentMaterialUsage.slice(0, 10)}
               onOpenRequest={openRequestInRecord}
@@ -830,7 +816,7 @@ function ProjectDetailContent({
               usage={recentMaterialUsage}
               initialPurchases={materialPurchases}
               isAssignedProjectManager={isAssignedProjectManager}
-              onStocksChange={setLiveStocks}
+              onStocksChange={updateMaterialStocks}
               stockNotice={searchParams.get("stockNotice")}
             />
             {/* scroll-mt clears the sticky tabs bar when See all scrolls here. */}

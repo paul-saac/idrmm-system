@@ -56,7 +56,8 @@ function NotificationCard({
   const sheet = notification.kind === "sheet_submitted";
   const incident = notification.kind === "safety_incident" || notification.kind === "incident_closed";
   const closedIncident = notification.kind === "incident_closed";
-  const stock = notification.kind === "material_out_of_stock";
+  const stock = notification.itemKind === "material_stock";
+  const stockStatus = notification.kind === "material_low_stock" ? "Low stock" : "Out of stock";
   const baseline = notification.kind === "baseline_saved";
   const Icon = baseline ? ChartGantt : incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
 
@@ -98,12 +99,12 @@ function NotificationCard({
         </span>
         <div className="min-w-0 flex-1">
           <p className={`${text.title} text-zinc-900`}>
-            <span className="font-semibold">{notification.actorName?.trim() || "Project member"}</span>{" "}
-            {baseline ? "set a schedule baseline: " : stock ? "recorded material usage ? out of stock: " : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
+            <span className="font-semibold">{notification.actorName?.trim() || (stock ? "Stock alert" : "Project member")}</span>{" "}
+            {baseline ? "set a schedule baseline: " : stock ? `? ${stockStatus}: ` : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
             <span className="font-semibold">{notification.itemName}</span>
           </p>
           <p className={`mt-0.5 ${text.detail} text-zinc-500`}>
-            {notification.projectName} · {baseline ? "baseline saved on" : stock ? "out of stock on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
+            {notification.projectName} · {baseline ? "baseline saved on" : stock ? "stock checked on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
           </p>
           <p className={`mt-1 ${text.time} text-zinc-400`}>
             {notificationTime(notification.createdAt)}

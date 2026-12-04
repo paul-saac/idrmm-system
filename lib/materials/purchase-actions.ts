@@ -22,10 +22,12 @@ export async function loadMaterialUsageStocks(projectId: number, workDate?: stri
   return workDate ? materialStocksForWorkDate(purchases, usage, workDate) : computeMaterialStocks(purchases, usage);
 }
 
-export async function saveMaterialPurchase(projectId: number, form: FormData) {
+export async function saveMaterialPurchase(projectId: number, form: FormData, offline?: { ownerId: string; batchId: string }) {
   try {
     const profile = await requireProjectPurchaseAccess(projectId, "record");
-    if (!profile) return { error: "Project access denied." };
+    if (!profile || offline && offline.ownerId !== profile.id) return { error: "Project access denied." };
+    if (offline && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(offline.batchId))
+      return { error: "Invalid offline purchase identifier." };
 
     const date = String(form.get("date") ?? "").trim();
     if (
@@ -39,7 +41,22 @@ export async function saveMaterialPurchase(projectId: number, form: FormData) {
 
     const itemsCount = Number(form.get("itemsCount") ?? 0);
     const client = await createClient();
-    const batchId = crypto.randomUUID();
+    const batchId = offline?.batchId ?? crypto.randomUUID();
+    if (offline && (!Number.isSafeInteger(itemsCount) || itemsCount < 1 || itemsCount > 50))
+      return { error: "Record between 1 and 50 material items per offline purchase." };
+    const findOfflineBatch = async () => {
+      const { data, error } = await client.from("material_purchases").select("*")
+        .eq("batch_id", batchId).eq("project_id", projectId).eq("recorded_by", profile.id);
+      if (error) return { error: "Could not confirm the offline purchase. It will retry safely.", retryable: true };
+      if (!data?.length) return null;
+      revalidateProjectPaths(projectId);
+      revalidateReports();
+      return { success: true, purchases: data.map(row => ({ ...row, amount: Number(row.price_amount ?? row.amount) })) };
+    };
+    if (offline) {
+      const existing = await findOfflineBatch();
+      if (existing) return existing;
+    }
     const deliveryChoice = String(form.get("deliveryChoice") ?? "received");
     const receivedDate = String(form.get("receivedDate") ?? date);
 
@@ -84,7 +101,7 @@ export async function saveMaterialPurchase(projectId: number, form: FormData) {
             const extension = { "application/pdf": "pdf", "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg" }[file.type];
             const path = `${projectId}/${profile.id}/${crypto.randomUUID()}.${extension}`;
             const { error } = await client.storage.from("purchase-receipts").upload(path, file, { contentType: file.type, upsert: false });
-            if (error) throw new Error(`Could not upload "${file.name}". Your purchase has not been saved. Please try again.`);
+            if (error) return { error: `Could not upload "${file.name}". Your purchase has not been saved. Please try again.`, retryable: Boolean(offline) };
             uploadedPaths.push(path);
             const { data } = client.storage.from("purchase-receipts").getPublicUrl(path);
             attachments.push({ name: file.name.slice(0, 255), url: data.publicUrl, path, type: file.type, size: file.size });
@@ -120,6 +137,16 @@ export async function saveMaterialPurchase(projectId: number, form: FormData) {
         if (error) {
           writeUncertain = !error.code || !/^[0-9A-Z]{5}$/.test(error.code);
           console.error("[saveMaterialPurchase] Insert failed:", error);
+          if (offline) {
+            if (error.code === "23505") {
+              const existing = await findOfflineBatch();
+              if (existing) return existing;
+              return { error: "This purchase could not be confirmed. Check the project purchases before retrying.", retryable: true };
+            }
+            if (writeUncertain || !["22023", "23514", "22P02", "42501"].includes(error.code))
+              return { error: "Could not confirm the offline purchase. It will retry safely.", retryable: true };
+            return { error: error.code === "42501" ? "Project access denied." : error.message };
+          }
           if (uploadedPaths.length) return { error: error.message?.includes("attachments")
             ? "Multiple purchase attachments require migration 0172. Apply it and retry; your draft is preserved."
             : "Could not save the purchase and its attachments. Please try again." };

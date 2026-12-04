@@ -14,7 +14,8 @@ import {
   TrendingDown,
 } from "lucide-react";
 import { MaterialRequestsTable } from "@/components/projects/materials/material-requests-table";
-import type { MaterialsOverviewCounts, ProgressMaterialUsage } from "@/lib/materials/data";
+import type { ProgressMaterialUsage } from "@/lib/materials/data";
+import type { summarizeMaterialStocks } from "@/lib/materials/purchases-model";
 import type { MaterialRequestDetail } from "@/lib/material-requests/data";
 
 // How many requests the table lists until See all — the newest.
@@ -266,7 +267,7 @@ export function MaterialsOverviewView({
   onOpenRequest,
   onSeeAllRequests,
 }: {
-  counts: MaterialsOverviewCounts;
+  counts: ReturnType<typeof summarizeMaterialStocks>;
   requests: MaterialRequestDetail[];
   recentUsage: ProgressMaterialUsage[];
   /** A request's row in the requests panel — the request, opened in the
@@ -305,7 +306,7 @@ export function MaterialsOverviewView({
           <div className="border-t border-zinc-200">
             <div className="grid grid-cols-1 divide-y divide-zinc-200 border-b-2 border-zinc-900 sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
               <MaterialStatCard
-                label="Total Material"
+                label="Total Stock Items"
                 value={counts.totalMaterials}
                 icon={<ClipboardList className="size-4" />}
               />

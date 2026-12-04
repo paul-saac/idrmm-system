@@ -6,7 +6,7 @@ import { getSessionProfile } from "@/lib/auth/session";
 /** One notification in the bell — see 0061_notifications.sql. */
 export type AppNotification = {
   id: number;
-  kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "baseline_saved";
+  kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
   actorName: string | null;
   projectId: number;
   projectName: string;

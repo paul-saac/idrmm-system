@@ -1,16 +1,13 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import Link from "next/link";
-import { FolderPlus, PackageSearch, TrendingUp, Wrench } from "lucide-react";
 import type { PortalBasePath } from "@/components/portal/portal-context";
 import type { ActivityItem } from "@/lib/dashboard/data";
-import { timeAgo } from "@/lib/time-ago";
 
-const ICON = {
-  progress: TrendingUp,
-  material_request: PackageSearch,
-  equipment_request: Wrench,
-  project: FolderPlus,
-} as const;
+const activityDateTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Manila",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 /** The latest things done across the projects — progress updates,
  * material and equipment requests, new projects — each opening where it
@@ -29,29 +26,27 @@ export function RecentActivityCard({
       {items.length === 0 ? (
         <EmptyState compact className="px-5 py-6 text-sm text-zinc-500">No recent activity yet.</EmptyState>
       ) : (
-        <ul className="divide-y divide-zinc-100">
+        <ul className="divide-y divide-zinc-100 py-1">
           {items.map((item) => {
-            const Icon = ICON[item.kind];
             const actor = item.actorName ?? (item.kind === "project" ? null : "Someone");
             return (
               <li key={item.key}>
                 <Link
                   href={`${basePath}/projects/${item.projectId}${item.path}`}
-                  className="flex items-start gap-3 px-5 py-4 transition hover:bg-zinc-50"
+                  className="flex items-start gap-2.5 px-4 py-3 text-sm leading-5 text-zinc-700 transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-400 sm:gap-3 sm:px-5 sm:py-2 sm:text-xs"
                 >
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-zinc-100 text-zinc-500">
-                    <Icon className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm text-zinc-900">
-                      {actor && <span className="font-semibold text-zinc-900">{actor} </span>}
+                  <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-zinc-400" />
+                  <span className="flex min-w-0 flex-1 flex-col gap-y-1 sm:flex-row sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-4">
+                    <span className="min-w-0 wrap-break-word">
+                      {actor && <span className="font-medium text-zinc-900">{actor} </span>}
                       {item.action}
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-400">
-                      {item.projectName}
-                    </p>
-                  </div>
-                  <time dateTime={item.at} className="shrink-0 pt-0.5 text-[11px] text-zinc-400">{timeAgo(item.at)}</time>
+                      <span aria-hidden className="mx-2 text-zinc-400">-</span>
+                      <span className="text-zinc-500">{item.projectName}</span>
+                    </span>
+                    <time dateTime={item.at} className="whitespace-nowrap text-xs tabular-nums text-zinc-500 sm:ml-auto sm:text-right">
+                      {activityDateTime.format(new Date(item.at))}
+                    </time>
+                  </span>
                 </Link>
               </li>
             );

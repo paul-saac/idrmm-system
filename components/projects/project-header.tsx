@@ -16,8 +16,8 @@ import { Modal } from "@/components/ui/modal";
 import { OfflineProjectControl } from "@/components/offline/offline-project-control";
 import { ProjectWeather } from "@/components/projects/project-weather";
 import { calculateEarnedValue } from "@/lib/projects/earned-value";
-import { taskMaterialShortages } from "@/lib/materials/task-availability";
-import type { MaterialStockItem } from "@/lib/materials/purchases-model";
+import { criticalTaskLateDeliveries, taskMaterialShortages } from "@/lib/materials/task-availability";
+import { receiptDelayLabel, type MaterialStockItem } from "@/lib/materials/purchases-model";
 import { calculateCriticalPath } from "@/lib/cost-estimate/critical-path";
 import { CompletionSimulation } from "@/components/projects/completion-simulation";
 
@@ -109,6 +109,9 @@ export function ProjectHeader({
     [materialStocks, categories, taskRecords, categoryRecords, today]);
   const materialCpm = useMemo(() => calculateCriticalPath(scheduleContext(categories, project.workingDays, project.holidays)),
     [categories, project.workingDays, project.holidays]);
+  const criticalLateDeliveries = useMemo(() => materialStocks && !materialCpm.error
+    ? criticalTaskLateDeliveries(categories, materialStocks, materialCpm.criticalKeys) : [],
+    [categories, materialStocks, materialCpm]);
   const materialNumber = (value: number) => value.toLocaleString("en-PH", { maximumFractionDigits: 3 });
   const forecastInput = useMemo(() => ({ project, categories, taskRecords, categoryRecords, today, baseline }),
     [project, categories, taskRecords, categoryRecords, today, baseline]);
@@ -348,6 +351,25 @@ export function ProjectHeader({
                 </div>)}
               </>}
           </section>
+          {criticalLateDeliveries.length > 0 && <section className="-mx-6 border-y border-zinc-200">
+            <h3 className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-6 py-3 font-semibold text-amber-900">
+              <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
+              Late deliveries linked to critical-path work
+            </h3>
+            <p className="px-6 py-3 text-xs text-zinc-500">Review whether the late deliveries held up any of the listed tasks.</p>
+            <div className="divide-y divide-zinc-200 border-t border-zinc-200">
+              {criticalLateDeliveries.map(material => <div key={material.key} className="px-6 py-3">
+                <h4 className="font-medium text-zinc-900">{material.name}</h4>
+                <p className="mt-1 text-xs text-zinc-600">Critical {material.tasks.length === 1 ? "task" : "tasks"} · {material.tasks.map(task => task.name).join(", ")}</p>
+                <ul className="mt-2 space-y-2 text-xs">
+                  {material.receipts.map(receipt => <li key={`${receipt.purchaseId}:${receipt.receiptId}`}>
+                    <p className="font-medium text-amber-800">{materialNumber(receipt.quantity)} {material.unit} received {receiptDelayLabel(receipt.daysLate)}</p>
+                    <p className="mt-0.5 text-zinc-500">{receipt.supplier && `${receipt.supplier} · `}Expected {fullDate(receipt.expectedDate)} · Received {fullDate(receipt.receivedDate)}</p>
+                  </li>)}
+                </ul>
+              </div>)}
+            </div>
+          </section>}
         </div>
       </Modal>
       <Modal open={forecastOpen} onClose={() => setForecastOpen(false)} title="Forecast completion">

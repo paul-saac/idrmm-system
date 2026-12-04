@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { WifiOff, RefreshCw } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { registerOfflineWorker, activateOfflineOwner, lockOfflineWorkspace, activeOfflineOwner,
-  localAll, subscribeOffline, synchronizeOfflineLogs } from "@/public/offline/storage.js";
+  localAll, listOfflinePurchases, subscribeOffline, synchronizeOfflineLogs } from "@/public/offline/storage.js";
 
 export function OfflineManager() {
   const router = useRouter();
@@ -17,7 +17,8 @@ export function OfflineManager() {
     const update = async () => {
       try {
         const owner = await activeOfflineOwner();
-        const rows = (await localAll("outbox")).filter(row => row.ownerId === owner?.ownerId && row.status !== "synced");
+        const [logs, purchases] = await Promise.all([localAll("outbox"), listOfflinePurchases(owner?.ownerId)]);
+        const rows = [...logs.filter(row => row.ownerId === owner?.ownerId), ...purchases].filter(row => row.status !== "synced");
         if (active) { setCount(rows.length); setNeedsSignIn(rows.some(row => row.status === "auth-required")); }
       } catch { /* Unsupported local storage must not block the online system. */ }
     };

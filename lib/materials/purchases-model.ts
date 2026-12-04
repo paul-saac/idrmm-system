@@ -94,6 +94,35 @@ export function isReceiptOverdue(purchase: Pick<MaterialPurchase, "quantity" | "
 }
 
 export type OutstandingMaterialReceipt = { purchaseId: number; expectedDate: string; quantity: number; supplier: string };
+export type LateMaterialReceipt = OutstandingMaterialReceipt & { receiptId: number | null; receivedDate: string; daysLate: number };
+
+export function receiptDaysLate(expectedDate: string | null | undefined, receivedDate: string | null | undefined): number {
+  if (!expectedDate || !receivedDate || receivedDate <= expectedDate) return 0;
+  const days = (Date.parse(`${receivedDate}T00:00:00Z`) - Date.parse(`${expectedDate}T00:00:00Z`)) / 86_400_000;
+  return Number.isFinite(days) && days > 0 ? days : 0;
+}
+
+export function receiptDelayLabel(days: number) {
+  return `${days} calendar ${days === 1 ? "day" : "days"} late`;
+}
+
+function lateMaterialReceipts(purchase: MaterialPurchase): LateMaterialReceipt[] {
+  const expectedDate = purchase.expected_delivery_date;
+  if (!expectedDate) return [];
+  // Older records can use an explicit initial receipt date. A purchase date
+  // used as a fallback for stock accounting is insufficient evidence of lateness.
+  const receipts = purchase.deliveries ?? (purchase.initial_received_date ? [{
+    id: null, received_date: purchase.initial_received_date, quantity: purchase.received_quantity,
+  }] : []);
+  return receipts.flatMap(receipt => {
+    const daysLate = receiptDaysLate(expectedDate, receipt.received_date);
+    const quantity = Number(receipt.quantity);
+    return daysLate && Number.isFinite(quantity) && quantity > 0
+      ? [{ purchaseId: purchase.id, receiptId: receipt.id, supplier: purchase.supplier, expectedDate,
+        receivedDate: receipt.received_date, quantity, daysLate }]
+      : [];
+  });
+}
 
 /** Receipt events supply actual arrival dates; old offline copies retain their previous meaning. */
 export function materialReceipts(purchase: MaterialPurchase): { quantity: number; date: string }[] {
@@ -303,6 +332,7 @@ export type MaterialStockItem = {
   lowStockThreshold?: number | null;
   replenishmentDays?: number | null;
   outstandingReceipts?: OutstandingMaterialReceipt[];
+  lateReceipts?: LateMaterialReceipt[];
 };
 
 export function computeMaterialStocks(
@@ -378,8 +408,8 @@ export function computeMaterialStocks(
 
   return [...byKey.values()]
     .map((item) => {
-      const latest = purchases.filter(row => `${row.material_name.trim().toLowerCase()}:${row.unit.trim().toLowerCase()}` === item.key)
-        .sort((a,b) => b.id - a.id)[0];
+      const matchingPurchases = purchases.filter(row => `${row.material_name.trim().toLowerCase()}:${row.unit.trim().toLowerCase()}` === item.key);
+      const latest = matchingPurchases.reduce<MaterialPurchase | undefined>((current, row) => !current || row.id > current.id ? row : current, undefined);
       const threshold = latest?.planned_stock_threshold ?? null;
       const { status, balance, label, badgeStyle } = getMaterialStockStatus(
         item.received,
@@ -389,9 +419,9 @@ export function computeMaterialStocks(
       );
       return {
         ...item,
-        outstandingReceipts: purchases.filter(row => `${row.material_name.trim().toLowerCase()}:${row.unit.trim().toLowerCase()}` === item.key
-          && row.expected_delivery_date && Number(row.received_quantity ?? row.quantity) < Number(row.quantity))
+        outstandingReceipts: matchingPurchases.filter(row => row.expected_delivery_date && Number(row.received_quantity ?? row.quantity) < Number(row.quantity))
           .map(row => ({ purchaseId: row.id, expectedDate: row.expected_delivery_date!, quantity: Math.round((Number(row.quantity) - Number(row.received_quantity)) * 1000) / 1000, supplier: row.supplier })),
+        lateReceipts: matchingPurchases.flatMap(lateMaterialReceipts),
         lowStockThreshold: threshold === null ? null : getMaterialLowStockThreshold(threshold, item.unit),
         replenishmentDays: latest?.replenishment_days ?? null,
         balance,

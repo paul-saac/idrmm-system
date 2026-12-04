@@ -13,13 +13,6 @@ export type ProjectMaterial = {
   lastUpdated: string;
 };
 
-export type MaterialsOverviewCounts = {
-  totalMaterials: number;
-  availableMaterials: number;
-  lowStockMaterials: number;
-  consumedMaterials: number;
-};
-
 /**
  * The Materials Monitoring tab's "Material Record Table" — every stock
  * line item a project is tracking, newest-updated first.
@@ -49,26 +42,6 @@ export async function listProjectMaterials(
     status: row.status,
     lastUpdated: row.updated_at,
   }));
-}
-
-/**
- * Powers the Materials Overview cards (Total/Available/Low Stock/
- * Consumed) — derived from the same rows as listProjectMaterials rather
- * than a separate query, since the whole table is cheap to hold in
- * memory (one project's material records, not a global table).
- */
-export function summarizeMaterials(
-  materials: ProjectMaterial[]
-): MaterialsOverviewCounts {
-  return {
-    totalMaterials: materials.length,
-    availableMaterials: materials.filter((m) => m.status === "available")
-      .length,
-    lowStockMaterials: materials.filter((m) => m.status === "low_stock")
-      .length,
-    consumedMaterials: materials.filter((m) => m.status === "fully_consumed")
-      .length,
-  };
 }
 
 export type MaterialBreakdownEntry = {

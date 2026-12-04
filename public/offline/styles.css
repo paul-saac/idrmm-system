@@ -78,6 +78,29 @@ input.computed-cost{background:#f4f4f5;color:#71717a;cursor:default;padding-righ
 .workforce-footer button{font-size:13px}
 .workforce-empty{text-align:center;font-size:13px;padding:40px 18px}
 body:has(.workforce-picker[open]){overflow:hidden}
+.offline-editor-actions,.offline-attachment-actions{display:flex;flex-wrap:wrap;gap:8px}
+.incident-entry-details{min-width:0;overflow-wrap:anywhere}
+#incident-entries .entry:last-child{border-bottom:0}
+#offline-log-remarks{width:100%;resize:vertical;min-height:72px;padding:9px 10px;border:1px solid #d4d4d8;border-radius:2px;background:#fff;color:#3b3939;font:inherit}
+#offline-log-remarks::placeholder{color:#a1a1aa}
+#offline-log-remarks:focus{outline:1px solid #71717a}
+.offline-field-error{color:#b91c1c;font-size:12px}
+.offline-field-error:empty,.offline-attachments:empty{display:none}
+.offline-attachments{padding:0;margin:10px 0 0;list-style:none}
+.offline-attachments li{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px;font-size:12px}
+.offline-attachments span{overflow-wrap:anywhere}
+.offline-attachments img{width:44px;height:44px;object-fit:cover;border-radius:2px}
+.offline-attachments .remove{align-self:center;flex-shrink:0}
+.offline-purchase{width:min(650px,calc(100% - 24px))}
+.offline-purchase form{display:flex;flex-direction:column;min-height:0}
+.offline-purchase-content{padding:18px 22px;overflow-y:auto}
+.offline-purchase-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:14px 0 8px}
+.offline-purchase-item{min-width:0;margin:0 0 12px;padding:12px;border:1px solid #e4e4e7;background:#fafafa}
+.offline-purchase-item legend{padding:0 5px;font-size:13px;font-weight:600}
+.offline-purchase-wide{grid-column:1/-1}
+.offline-purchase-item input[readonly]{background:#f4f4f5}
+.offline-remove-item{display:block;margin:10px 0 0 auto}
+.offline-purchase .workforce-footer{gap:8px}
 @keyframes workforce-enter{from{opacity:0}to{opacity:1}}
 @media(max-width:600px){.workforce-picker{width:calc(100% - 20px);max-height:calc(100dvh - 24px)}.workforce-heading{padding:16px 14px;gap:10px}.workforce-content{padding:16px 14px;height:440px}.workforce-list th,.workforce-list td{padding:10px 8px}.workforce-list table{min-width:510px}.workforce-footer{padding:14px}}
 @media(prefers-reduced-motion:reduce){.workforce-picker[open]{animation:none}}

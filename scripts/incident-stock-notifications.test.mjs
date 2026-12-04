@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 const { PGlite } = createRequire(import.meta.url)('@electric-sql/pglite');
 const migration = readFileSync(new URL('../supabase/migrations/0152_incident_and_stock_notifications.sql', import.meta.url),'utf8');
 const original = readFileSync(new URL('../supabase/migrations/0096_project_safety_incidents.sql', import.meta.url),'utf8');
+const alerts = readFileSync(new URL('../supabase/migrations/0177_material_stock_alerts.sql', import.meta.url),'utf8');
+const equipment = readFileSync(new URL('../supabase/migrations/0132_equipment_allocation_availability.sql', import.meta.url),'utf8');
 const id = n => `00000000-0000-0000-0000-${String(n).padStart(12,'0')}`;
 async function setup() {
  const db=new PGlite();
@@ -36,6 +38,17 @@ async function setup() {
  await db.exec(original.match(/create function public\.notify_safety_incident\(\)[\s\S]*?\$\$;/i)[0]);
  await db.exec(`create trigger report_notice after insert on project_safety_incidents for each row execute function notify_safety_incident();`);
  await db.exec(migration);
+ await db.exec(`
+ alter table projects add working_days integer[] default array[1,2,3,4,5,6,7], add holidays date[] default '{}';
+ alter table estimate_tasks add category_id bigint, add planned_start_date date, add planned_end_date date, add is_milestone boolean, add estimated_quantity numeric;
+ alter table estimate_categories add planned_start_date date, add planned_end_date date, add is_milestone boolean;
+ alter table material_purchases add replenishment_days integer;
+ alter table task_progress_entries add quantity_completed numeric, add labor_cost numeric, add material_cost numeric, add equipment_cost numeric, add other_cost numeric;
+ create table estimate_task_material_assignments(task_id bigint,material_name text,unit text,planned_quantity numeric);
+ create table estimate_category_material_assignments(category_id bigint,material_name text,unit text,planned_quantity numeric);
+ `);
+ await db.exec(equipment.match(/create or replace function public\._equipment_work_complete[\s\S]*?\$\$;/i)[0]);
+ await db.exec(alerts);
  await db.exec(`create trigger delete_notice after delete on project_safety_incidents for each row execute function delete_safety_incident_notifications();`);
  return db;
 }
@@ -95,5 +108,27 @@ test('rolled-back changes and empty zero receipts do not notify; parent log dele
  assert.equal((await db.query("select count(*)::int n from notifications where project_id=102")).rows[0].n,0);
  assert.equal((await db.query("select has_table_privilege('authenticated','material_stock_notification_state','SELECT') allowed")).rows[0].allowed,false);
  assert.equal((await db.query("select has_function_privilege('authenticated','check_project_stock_notifications(bigint)','EXECUTE') allowed")).rows[0].allowed,false);
+ }finally{await db.close();}
+});
+
+test('low stock uses the planned demand window, alerts the assigned team once, and escalates at zero',async()=>{
+ const db=await setup();try{
+ await db.exec(`
+ update estimate_tasks set estimated_quantity=100,planned_start_date=(now() at time zone 'Asia/Manila')::date,
+ planned_end_date=(now() at time zone 'Asia/Manila')::date+3 where id=301;
+ insert into estimate_task_material_assignments values(301,'Cement','bags',20);
+ insert into material_purchases values(1,101,'Cement','bags',20,2);
+ insert into task_progress_material_entries values(1,501,' cement ',' bags ',9);
+ `);
+ assert.deepEqual(await recipients(db,'material_low_stock'),[]);
+ await db.exec('update task_progress_material_entries set quantity_used=10');
+ assert.deepEqual(await recipients(db,'material_low_stock'),[id(1),id(2),id(3),id(4)]);
+ await db.exec('update task_progress_material_entries set quantity_used=11');
+ assert.equal((await recipients(db,'material_low_stock')).length,4);
+ await db.exec('update task_progress_material_entries set quantity_used=20');
+ assert.deepEqual(await recipients(db,'material_out_of_stock'),[id(1),id(2),id(3),id(4)]);
+ await db.exec('update material_purchases set received_quantity=40');
+ await db.exec('update task_progress_material_entries set quantity_used=30');
+ assert.equal((await recipients(db,'material_low_stock')).length,8);
  }finally{await db.close();}
 });

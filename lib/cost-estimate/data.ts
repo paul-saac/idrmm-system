@@ -220,6 +220,11 @@ export type CostEstimate = {
  * in JS.
  */
 export async function getCostEstimate(projectId: number, strict = false): Promise<CostEstimate> {
+  const { estimate } = await getCostEstimateWithProgress(projectId, strict);
+  return estimate;
+}
+
+export async function getCostEstimateWithProgress(projectId: number, strict = false) {
   const supabase = await createClient();
 
   const [{ data: categoryRows, error: categoryError }, { data: taskRows, error: taskError }, { data: projectRow, error: projectError }, { data: dependencyRows, error: dependencyError }] =
@@ -582,7 +587,7 @@ export async function getCostEstimate(projectId: number, strict = false): Promis
     categoryEquipmentTotal +
     categoryOtherTotal;
 
-  return {
+  const estimate: CostEstimate = {
     categories,
     lifecycle: projectLifecycle(categories, progressAnchorsByTask, progressAnchorsByCategory),
     summary: {
@@ -593,4 +598,5 @@ export async function getCostEstimate(projectId: number, strict = false): Promis
       costsToDate,
     },
   };
+  return { estimate, taskRecords: progressAnchorsByTask, categoryRecords: progressAnchorsByCategory };
 }

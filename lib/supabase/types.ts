@@ -489,7 +489,7 @@ export interface Database {
           recipient_id: string;
           actor_id: string | null;
           actor_name: string | null;
-          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "baseline_saved";
+          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
           project_id: number;
           project_name: string;
           item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
@@ -503,7 +503,7 @@ export interface Database {
           recipient_id: string;
           actor_id?: string | null;
           actor_name?: string | null;
-          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "baseline_saved";
+          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
           project_id: number;
           project_name: string;
           item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";

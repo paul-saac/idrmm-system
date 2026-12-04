@@ -3,6 +3,14 @@ export const MAX_LOG_PHOTOS = 6;
 export const MAX_LOG_PHOTO_BYTES = 5 * 1024 * 1024;
 export const LOG_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+export async function isLogPhotoImage(file: File) {
+  if (!LOG_PHOTO_TYPES.includes(file.type) || file.size <= 0 || file.size > MAX_LOG_PHOTO_BYTES) return false;
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (file.type === "image/jpeg") return header[0] === 255 && header[1] === 216 && header[2] === 255;
+  if (file.type === "image/png") return [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => header[index] === byte);
+  return String.fromCharCode(...header.slice(0, 4)) === "RIFF" && String.fromCharCode(...header.slice(8, 12)) === "WEBP";
+}
+
 export function validateLogEvidence(remarks: unknown, photos: unknown, projectId: number) {
   if (remarks != null && typeof remarks !== "string") return { error: "Enter valid remarks." };
   const text = (remarks as string | undefined)?.trim() ?? "";

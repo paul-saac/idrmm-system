@@ -46,3 +46,30 @@ export function taskMaterialShortages(categories: CostCategory[], stocks: Materi
   })
     .filter(item => item.shortage > 0).sort((a,b) => a.name.localeCompare(b.name));
 }
+
+/** Links recorded late receipts to planned material on the current critical path. */
+export function criticalTaskLateDeliveries(categories: CostCategory[], stocks: MaterialStockItem[], criticalKeys: readonly string[]) {
+  const critical = new Set(criticalKeys);
+  const tasksByMaterial = new Map<string, { key: string; name: string }[]>();
+  for (const category of categories) {
+    const children = category.tasks.length > 0;
+    for (const task of children ? category.tasks : [category]) {
+      const key = `${children ? "task" : "category"}:${task.id}`;
+      if (task.isMilestone || !critical.has(key)) continue;
+      for (const material of groupPlannedMaterials(task.materialAssignments)) {
+        if (!Number.isFinite(material.plannedQuantity) || material.plannedQuantity <= 0) continue;
+        const tasks = tasksByMaterial.get(material.key) ?? [];
+        tasks.push({ key, name: task.name });
+        tasksByMaterial.set(material.key, tasks);
+      }
+    }
+  }
+  return stocks.flatMap(stock => {
+    const key = materialKey(stock.name, stock.unit);
+    const tasks = tasksByMaterial.get(key);
+    return tasks?.length && stock.lateReceipts?.length ? [{
+      key, name: stock.name, unit: stock.unit, tasks,
+      receipts: [...stock.lateReceipts].sort((a, b) => b.receivedDate.localeCompare(a.receivedDate)),
+    }] : [];
+  });
+}

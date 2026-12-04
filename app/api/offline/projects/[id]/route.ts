@@ -7,7 +7,8 @@ import { offlineHeaders as headers } from "@/lib/offline/http";
 import type { OfflineItem, OfflineProject } from "@/lib/offline/types";
 import { listMaterialPurchases } from "@/lib/materials/purchases";
 import { listProgressMaterialUsage } from "@/lib/materials/data";
-import { computeMaterialStocks, materialReceipts } from "@/lib/materials/purchases-model";
+import { computeMaterialStocks, materialReceipts, plannedPurchaseMaterials } from "@/lib/materials/purchases-model";
+import { isAdminRole } from "@/lib/auth/roles";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -44,6 +45,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const snapshot: OfflineProject = {
       id: projectId, name: project.name, ownerId: profile.id, ownerName: `${profile.firstName} ${profile.lastName}`.trim() || profile.email || "Project member",
       preparedAt: new Date().toISOString(), workDate: date, items,
+      canRecordPurchases: isAdminRole(profile.role) || profile.role === "project_manager" && project.projectManagerId === profile.id,
+      plannedPurchaseMaterials: plannedPurchaseMaterials(estimate.categories),
       stockUsage: usage.map(row => ({ name: row.materialName, unit: row.unit, quantity: row.quantity, itemKey: row.itemKey, entryDate: row.entryDate })),
       stockReceipts: purchases.flatMap(row => materialReceipts(row).map(receipt => ({ name: row.material_name, unit: row.unit, quantity: receipt.quantity, date: receipt.date }))),
       materialStocks: computeMaterialStocks(purchases, usage).map(stock => ({

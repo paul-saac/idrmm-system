@@ -5,9 +5,49 @@
 <script type="module" src="/offline/workspace.js"></script></head>
 <body><header><a href="/offline/index.html" class="brand">IDR M&amp;M</a><div><span id="connection" role="status">Checking connectionâ€¦</span></div></header>
 <main><div class="intro"><div><h1>Offline daily logs</h1><p>Record accomplishments for projects saved on this device.</p></div><button id="sync" type="button">Sync now</button></div>
-<div id="notice" role="status" hidden></div><section id="projects"><p>Loading saved projectsâ€¦</p></section>
-<section id="editor" hidden><div class="section-header"><button id="report-incident" type="button">Report incident</button><span id="downloaded"></span></div>
-<div class="controls"><label>Task<select id="task"></select></label><label>Work date<input id="date" type="date" required></label></div>
+<div id="notice" role="status" hidden></div><section id="projects" hidden></section>
+<section id="editor" hidden><div class="section-header"><div class="offline-editor-actions"><button id="report-incident" type="button">Report incident</button><button id="record-purchase" type="button" hidden>Record Material Purchase</button></div><span id="downloaded"></span></div>
+<div id="task-controls" class="controls"><label>Task<select id="task"></select></label><label>Work date<input id="date" type="date" required></label></div>
 <form id="log-form" autocomplete="off"><div id="form-content"></div><div class="form-footer"><span id="draft-status" role="status"></span><button id="save" type="submit" class="primary">Save entry</button></div></form></section>
 <section id="saved" hidden><div class="section-header"><h2>Saved entries</h2><span id="pending-count"></span></div><div id="outbox"></div></section>
-<p class="footnote">Offline data stays in this browser on this device. Clearing site data removes unsynchronized entries. Sign in online before preparing a project on a new device.</p></main></body></html>
+<section id="offline-incidents" aria-labelledby="saved-incidents-title" hidden>
+  <div class="section-header"><h2 id="saved-incidents-title">Saved incident reports</h2></div>
+  <div id="incident-entries"></div>
+</section>
+<p class="footnote">Offline data stays in this browser on this device. Clearing site data removes unsynchronized entries. Sign in online before preparing a project on a new device.</p></main>
+<dialog id="offline-material-purchase" class="workforce-picker offline-purchase" aria-labelledby="offline-purchase-title">
+  <div class="workforce-heading"><div><h2 id="offline-purchase-title">Record Material Purchase</h2><p data-project-name></p></div><button class="workforce-close" type="button" data-close aria-label="Close">&times;</button></div>
+  <form autocomplete="off">
+    <div class="offline-purchase-content">
+      <label>Purchase date<input name="date" type="date" required></label>
+      <div class="offline-purchase-heading"><h3>Purchased materials</h3><button data-add type="button">+ Add item</button></div>
+      <div data-items></div>
+      <p class="offline-field-error" data-error role="alert"></p>
+    </div>
+    <div class="workforce-footer"><button type="button" data-close>Cancel</button><button class="primary" type="submit">Save purchase</button></div>
+  </form>
+</dialog>
+<template id="offline-purchase-item">
+  <fieldset class="offline-purchase-item">
+    <legend>Item</legend>
+    <div class="two-cols">
+      <label class="offline-purchase-wide" data-plan>Choose planned material<select data-planned></select></label>
+      <label>Supplier<input name="supplier" maxlength="200" required></label>
+      <label>Description<input name="material" maxlength="200" required></label>
+      <label>Unit<input name="unit" maxlength="40" required></label>
+      <label>Quantity<input name="quantity" type="number" inputmode="decimal" min="0.001" step="0.001" placeholder="0" required></label>
+      <label>Unit price<input name="unitPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" required></label>
+      <label>Price<input name="price" placeholder="₱0.00" readonly></label>
+      <label>Expected replenishment time (working days)<input name="replenishmentDays" type="number" inputmode="numeric" min="1" max="365" step="1" required></label>
+      <label>Procurement status<select name="deliveryChoice"><option value="awaiting">Not yet received</option><option value="partial">Partially received</option><option value="received" selected>Fully received</option></select></label>
+      <label data-partial>Quantity received<input name="received" type="number" inputmode="decimal" min="0.001" step="0.001" placeholder="0"></label>
+      <label data-arrival>Date received on site<input name="receivedDate" type="date" required></label>
+      <label data-expected>Expected Delivery Date<input name="expectedDate" type="date"></label>
+      <label>Invoice #<input name="invoice" maxlength="100"></label>
+      <label>Attachments<input data-files type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"></label>
+    </div>
+    <ul class="offline-attachments" data-file-list></ul>
+    <button type="button" class="offline-remove-item" data-remove>Remove item</button>
+  </fieldset>
+</template>
+</body></html>

@@ -1,12 +1,14 @@
 import { offlineStockLimits, stockKey } from "./material-stock.js";
 import { activeOfflineOwner, localAll, localGet, localPut, localDelete, draftKey, manilaDate,
   offlineEntryState, queueOfflineLog, synchronizeOfflineLogs, subscribeOffline, prepareOfflineProject,
-  lockOfflineWorkspace, queueOfflineIncident } from "/offline/storage.js";
+  lockOfflineWorkspace, queueOfflineIncident, listOfflinePurchases } from "/offline/storage.js";
+import { openOfflinePurchase } from "./purchases.js";
 
 const $ = id => document.getElementById(id);
 const blank = () => ({ quantityCompletedToday: 0, costs: { labor: 0, material: 0, equipment: 0, other: 0 }, attendance: [], materialsUsed: [], unplannedMaterials: [], equipmentCostsUsed: [], unplannedEquipmentCosts: [], otherCostsUsed: [], unplannedOtherCosts: [] });
 let projects = [], project, item, state, formInput, reviewId, pendingDraft = Promise.resolve(), blocked = false, rendering = false;
 let loadingItem = false, materialLimits = [], materialOnHand = [];
+let photoPreviews = [];
 const peso = value => `₱${Number(value || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 })}`;
 const prettyDate = date => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 function element(tag, attributes = {}, text) {
@@ -224,6 +226,8 @@ function costsBlock(title, plannedName, unplannedName, suggestions) {
 }
 function renderForm() {
   rendering = true;
+  photoPreviews.forEach(url => URL.revokeObjectURL(url));
+  photoPreviews = [];
   $("form-content").replaceChildren();
   if (!item) { rendering = false; return; }
   if (reviewId) {
@@ -235,6 +239,8 @@ function renderForm() {
     for (const r of [...(current.equipmentCostsUsed ?? []), ...(current.unplannedEquipmentCosts ?? []), ...(current.otherCostsUsed ?? []), ...(current.unplannedOtherCosts ?? [])]) comparison.append(element("p", {}, `${r.name}: ${peso(r.amount)}`));
     if (current.costs.equipment) comparison.append(element("p", {}, `Additional equipment: ${peso(current.costs.equipment)}`));
     if (current.costs.other) comparison.append(element("p", {}, `Additional other cost: ${peso(current.costs.other)}`));
+    if (current.remarks) comparison.append(element("p", {}, `Remarks: ${current.remarks}`));
+    for (const photo of current.photos ?? []) comparison.append(element("p", {}, photo.name));
     comparison.append(element("p", {}, "Your offline values are below. Check every resource before saving a replacement for this day."));
     $("form-content").append(comparison);
   }
@@ -283,13 +289,60 @@ function renderForm() {
   addButton(materials, "Add material", () => { openMaterialPicker(); return false; });
   costsBlock("Equipment costs", "equipmentCostsUsed", "unplannedEquipmentCosts", item.equipment);
   costsBlock("Other costs", "otherCostsUsed", "unplannedOtherCosts", item.other);
-  $("log-form").querySelectorAll("input,select,button").forEach(node => { node.disabled = blocked || node.dataset.stockDisabled === "true"; });
+  renderEvidence();
+  $("log-form").querySelectorAll("input,select,textarea,button").forEach(node => { node.disabled = blocked || node.dataset.stockDisabled === "true"; });
   updateCostSummary();
   updateSave();
   rendering = false;
 }
+
+function renderEvidence() {
+  const evidence = section("Remarks / Site observations");
+  const label = evidence.querySelector("h3");
+  label.replaceChildren(element("label", { htmlFor: "offline-log-remarks" }, label.textContent));
+  const remarks = element("textarea", { id: "offline-log-remarks", name: "remarks", rows: 3, maxLength: 2000,
+    value: formInput.remarks ?? "", placeholder: "Record site observations or explain a change in work.",
+    oninput: event => { formInput.remarks = event.target.value; } });
+  evidence.append(remarks);
+
+  const attachments = section("Attachments");
+  const buttons = element("div", { className: "offline-attachment-actions" });
+  const localFiles = formInput.photoFiles ??= [];
+  const savedFiles = formInput.photos ?? [];
+  const error = element("p", { className: "offline-field-error", role: "alert" });
+  for (const action of ["Add attachments", "Take photo"]) {
+    const input = element("input", { type: "file", hidden: true, accept: "image/jpeg,image/png,image/webp",
+      ...(action === "Take photo" ? { capture: "environment" } : { multiple: true }) });
+    input.addEventListener("change", () => {
+      const added = [...input.files];
+      input.value = "";
+      if (added.length + localFiles.length + savedFiles.length > 6) { error.textContent = "Attach up to 6 photos per log."; return; }
+      if (added.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || !file.size || file.size > 5 * 1024 * 1024)) {
+        error.textContent = "Choose JPG, PNG, or WebP photos up to 5 MB each.";
+        return;
+      }
+      localFiles.push(...added);
+      renderForm(); scheduleDraft();
+    });
+    buttons.append(input, element("button", { type: "button", onclick: () => input.click() }, action));
+  }
+  attachments.append(buttons, error);
+  const list = element("ul", { className: "offline-attachments" });
+  for (const files of [savedFiles, localFiles]) for (const file of files) {
+    const row = element("li");
+    if (file instanceof File) {
+      const url = URL.createObjectURL(file);
+      photoPreviews.push(url);
+      row.append(element("img", { src: url, alt: "" }));
+    }
+    row.append(element("span", {}, file.name), removeButton(files, file));
+    list.append(row);
+  }
+  attachments.append(list);
+}
 function normalized(source = formInput) {
   const input = { ...blank(), ...structuredClone(source) };
+  if (input.remarks !== undefined) input.remarks = input.remarks.trim();
   for (const name of ["equipmentCostsUsed", "unplannedEquipmentCosts", "otherCostsUsed", "unplannedOtherCosts"]) input[name] = input[name].filter(r => r.amount !== 0).map(r => ({ ...r, name: r.name.trim() }));
   for (const name of ["materialsUsed", "unplannedMaterials"]) input[name] = input[name].filter(r => r.quantity !== 0).map(r => ({ ...r, name: r.name.trim(), unit: r.unit?.trim() || null }));
   input.attendance = input.attendance.filter(r => r.hours !== 0 || (r.amount ?? 0) !== 0);
@@ -298,7 +351,9 @@ function normalized(source = formInput) {
 }
 function inputKey(input) {
   const stable = v => Array.isArray(v) ? v.map(stable) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v;
-  const value = stable(normalized(input));
+  const values = normalized(input);
+  const value = stable({ ...values, remarks: values.remarks ?? "", photos: values.photos ?? [],
+    photoFiles: (values.photoFiles ?? []).map(file => [file.name, file.size, file.lastModified]) });
   for (const [key, rows] of Object.entries(value)) if (Array.isArray(rows)) value[key] = rows.sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return JSON.stringify(value);
 }
@@ -322,7 +377,7 @@ function scheduleDraft() {
 }
 async function openItem(overrideInput, reviewing) {
   loadingItem = true;
-  $("log-form").querySelectorAll("input,select,button").forEach(node => { node.disabled = true; });
+  $("log-form").querySelectorAll("input,select,textarea,button").forEach(node => { node.disabled = true; });
   await pendingDraft.catch(() => {});
   item = project.items.find(row => row.key === $("task").value);
   if (!item) { $("editor").hidden = true; return; }
@@ -341,7 +396,7 @@ async function openItem(overrideInput, reviewing) {
   state.totalQuantity += state.pendingQuantity;
   reviewId = reviewing ?? draft?.reviewId;
   blocked = !!queued && queued.id !== reviewId;
-  formInput = structuredClone(overrideInput ?? (blocked ? queued.input : draft?.input ?? state.input ?? blank()));
+  formInput = structuredClone(overrideInput ?? (blocked ? { ...queued.input, photoFiles: queued.photoFiles ?? [] } : draft?.input ?? state.input ?? blank()));
   // A restored draft keeps its original concurrency baseline, even if another
   // tab downloaded newer data. The server must still detect that conflict.
   if (draft && !overrideInput) state = { ...state, version: draft.expectedVersion };
@@ -353,23 +408,41 @@ async function openItem(overrideInput, reviewing) {
 async function selectProject(key, itemKey, date, overrideInput, reviewing) {
   project = await localGet("projects", key);
   if (!project) return;
-  $("editor").hidden = !project.items.length;
+  $("editor").hidden = false;
+  $("report-incident").hidden = !project.items.length;
+  $("record-purchase").hidden = project.canRecordPurchases === false;
+  $("task-controls").hidden = $("log-form").hidden = !project.items.length;
   $("downloaded").textContent = `Downloaded ${new Date(project.preparedAt).toLocaleString("en-PH")}`;
   $("task").replaceChildren(...project.items.map(row => element("option", { value: row.key }, row.phase ? `${row.name} · ${row.phase}` : row.name)));
   if (itemKey) $("task").value = itemKey;
   $("date").min = project.availableFrom ?? project.workDate; $("date").max = manilaDate(); $("date").value = date ?? manilaDate();
   if (project.items.length) await openItem(overrideInput, reviewing);
-  else notice("No daily-log tasks were included in this offline copy. Update the project while online.");
+  else { item = undefined; notice("No daily-log tasks were included in this offline copy."); }
   document.querySelectorAll(".project").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.key === key)));
+  void refreshPurchaseAccess(project).catch(() => {});
 }
 async function refreshEntries() {
   const owner = await activeOfflineOwner();
   if (!owner || owner.locked) return;
   const rows = (await localAll("outbox")).filter(row => row.ownerId === owner.ownerId).sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
-  $("saved").hidden = rows.length === 0;
-  $("pending-count").textContent = `${rows.filter(row => row.status !== "synced").length} pending`;
+  const purchases = (await listOfflinePurchases(owner.ownerId)).sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+  $("saved").hidden = !rows.length && !purchases.length;
+  $("pending-count").textContent = `${[...rows, ...purchases].filter(row => row.status !== "synced").length} pending`;
   $("outbox").replaceChildren();
   const statuses = { pending: "Pending sync", syncing: "Synchronizing…", synced: "Synced", "needs-review": "Needs review", "auth-required": "Sign in to sync" };
+  for (const row of purchases.slice(0, 100)) {
+    const cached = projects.find(saved => saved.projectId === row.projectId);
+    const details = element("div");
+    details.append(element("strong", {}, `Material purchase · ${prettyDate(row.date)}`),
+      element("p", {}, `${cached?.name ?? "Project"} · ${row.items.map(item => item.material).join(", ")}`));
+    if (row.error) details.append(element("p", { className: "error" }, row.error));
+    const actions = element("div");
+    actions.append(element("span", { className: `status ${row.status === "synced" ? "synced" : "pending"}` }, statuses[row.status]));
+    if (row.status === "needs-review" && cached?.canRecordPurchases)
+      actions.append(element("button", { type: "button", onclick: () => showPurchase(cached, row) }, "Review"));
+    const container = element("div", { className: "entry" });
+    container.append(details, actions); $("outbox").append(container);
+  }
   for (const row of rows.slice(0, 100)) {
     const cached = projects.find(p => p.projectId === row.projectId), task = cached?.items.find(i => `${i.kind}-${i.id}` === `${row.kind}-${row.itemId}`);
     const container = element("div", { className: "entry" }), details = element("div");
@@ -382,7 +455,7 @@ async function refreshEntries() {
         projects = (await localAll("projects")).filter(p => p.ownerId === owner.ownerId);
         const fresh = projects.find(p => p.projectId === row.projectId);
         if (!fresh?.items.some(i => i.kind === row.kind && i.id === row.itemId)) { notice("The original task is unavailable. Contact your Project Manager; this entry remains saved on this device."); return; }
-        await selectProject(fresh.id, `${row.kind}-${row.itemId}`, row.workDate, row.input, row.id);
+        await selectProject(fresh.id, `${row.kind}-${row.itemId}`, row.workDate, { ...row.input, photoFiles: row.photoFiles ?? [] }, row.id);
         notice("Compare your offline values with the latest saved record. Saving will replace that day's values after validation.");
         $("editor").scrollIntoView({ behavior: "smooth" });
       } catch (error) { notice(error.message); }
@@ -408,21 +481,56 @@ async function refreshEntries() {
 async function start() {
   const owner = await activeOfflineOwner();
   projects = owner && !owner.locked ? (await localAll("projects")).filter(row => row.ownerId === owner.ownerId) : [];
-  $("projects").replaceChildren();
   if (!projects.length) {
     const message = element("div", { className: "empty" });
     message.append(element("h2", {}, "No projects available offline"), element("p", {}, owner?.locked ? "This offline workspace was locked after signing out. Sign in online with the original account to reopen it. Saved entries are retained." : "While online, open your project and choose Make available offline."), element("a", { href: "/" }, "Sign in to IDRMM"));
-    $("projects").append(message); $("editor").hidden = true; $("saved").hidden = true; return;
+    $("projects").replaceChildren(message);
+    $("projects").hidden = false;
+    $("editor").hidden = true; $("saved").hidden = true; return;
   }
-  projects.forEach(row => {
+  const buttons = projects.map(row => {
     const button = element("button", { type: "button", className: "project", "data-key": row.id, onclick: () => selectProject(row.id).catch(error => notice(error.message)) });
-    button.append(element("strong", {}, row.name), element("span", {}, `${row.items.length} tasks · ${row.ownerName}`)); $("projects").append(button);
+    button.append(element("strong", {}, row.name), element("span", {}, `${row.items.length} tasks · ${row.ownerName}`));
+    return button;
   });
+  $("projects").replaceChildren(...buttons);
+  $("projects").hidden = false;
   const requested = Number(new URL(location.href).searchParams.get("project"));
   await selectProject((projects.find(p => p.projectId === requested) ?? projects[0]).id);
   await refreshEntries();
 }
 $("task").addEventListener("change", () => openItem().catch(error => notice(error.message)));
+function showPurchase(savedProject, prior) {
+  openOfflinePurchase(savedProject, prior, async () => {
+    notice("Purchase saved on this device. It will synchronize when connected and signed in.");
+    void synchronizeOfflineLogs(true);
+    await refreshEntries().catch(() => {});
+  });
+}
+const purchaseAccessRefreshes = new Map();
+async function refreshPurchaseAccess(saved) {
+  if (!saved || typeof saved.canRecordPurchases === "boolean" || navigator.onLine === false) return saved;
+  let refresh = purchaseAccessRefreshes.get(saved.id);
+  if (!refresh) {
+    refresh = prepareOfflineProject(saved.projectId, undefined, saved.ownerId)
+      .then(() => localGet("projects", saved.id))
+      .finally(() => purchaseAccessRefreshes.delete(saved.id));
+    purchaseAccessRefreshes.set(saved.id, refresh);
+  }
+  return refresh;
+}
+$("record-purchase").addEventListener("click", async () => {
+  const selected = project;
+  if (selected?.canRecordPurchases) { showPurchase(selected); return; }
+  try {
+    const current = await refreshPurchaseAccess(selected);
+    if (!current || project?.id !== selected?.id) return;
+    if (current.canRecordPurchases) showPurchase(current);
+    else notice(current.canRecordPurchases === false
+      ? "This account cannot record purchases for this project."
+      : "Connect to the internet once to enable purchase recording for this saved project.");
+  } catch (error) { notice(error.message); }
+});
 $("date").addEventListener("change", () => { if ($("date").validity.valid) openItem().catch(error => notice(error.message)); });
 $("log-form").addEventListener("input", scheduleDraft);
 $("log-form").addEventListener("submit", async event => {
@@ -446,7 +554,11 @@ function connectivity() {
     element("small", {}, offline ? "Saved on this device" : "Synchronization available")
   );
 }
-window.addEventListener("online", () => { connectivity(); void synchronizeOfflineLogs(true); });
+window.addEventListener("online", () => {
+  connectivity();
+  void refreshPurchaseAccess(project).catch(() => {});
+  void synchronizeOfflineLogs(true);
+});
 window.addEventListener("offline", connectivity);
 window.addEventListener("focus", () => void synchronizeOfflineLogs());
 subscribeOffline(() => {
@@ -454,16 +566,19 @@ subscribeOffline(() => {
     if (!owner || owner.locked || project && owner.ownerId !== project.ownerId) {
       document.querySelector('#workforce-picker')?.close();
       document.querySelector('#material-picker')?.close();
+      document.querySelector('#offline-material-purchase')?.close();
       $("editor").hidden = true; $("saved").hidden = true; project = undefined; item = undefined;
       await start();
     } else {
-      if (project && item && formInput && !loadingItem) {
+      if (project) {
         const latest = await localGet("projects", project.id);
-        if (latest && latest.preparedAt !== project.preparedAt) {
-          const latestItem = latest.items.find(row => row.key === item.key);
-          if (latestItem) {
-            project = latest; item = latestItem;
-            $("downloaded").textContent = `Downloaded ${new Date(project.preparedAt).toLocaleString("en-PH")}`;
+        if (latest && latest.id === project?.id && (latest.preparedAt !== project.preparedAt || latest.canRecordPurchases !== project.canRecordPurchases)) {
+          project = latest;
+          $("record-purchase").hidden = latest.canRecordPurchases === false;
+          $("downloaded").textContent = `Downloaded ${new Date(project.preparedAt).toLocaleString("en-PH")}`;
+          const latestItem = latest.items.find(row => row.key === item?.key);
+          if (latestItem && formInput && !loadingItem) {
+            item = latestItem;
             mergePlannedRows(); renderForm();
           }
         }
@@ -491,7 +606,7 @@ async function boot() {
       if (owner && current.id !== owner.ownerId) await lockOfflineWorkspace();
     }
   } catch { /* A disconnected device opens only its previously prepared copy. */ }
-  await start(); void synchronizeOfflineLogs();
+  await start(); await refreshIncidentEntries(); void synchronizeOfflineLogs();
 }
 boot().catch(() => notice("This browser could not open offline storage. Use a regular browser window with site storage enabled."));
 setInterval(() => void synchronizeOfflineLogs(), 15000);
@@ -501,6 +616,7 @@ $("report-incident").addEventListener("click", async () => {
   const savedProject=project, savedItem=item;
   const key=`incident-draft:${project.ownerId}:${project.projectId}:${item.key}`;
   const previous=await localGet("settings",key);
+  if (document.querySelector(".offline-incident")) return;
   const dialog=element("dialog",{className:"workforce-picker offline-incident","aria-label":"Report incident"});
   const heading=element("div",{className:"workforce-heading"});
   const icon=element("span",{className:"incident-heading-icon","aria-hidden":"true"});icon.innerHTML='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 22V3m0 1c5-4 11 4 16 0v11c-5 4-11-4-16 0"/></svg>';
@@ -562,7 +678,7 @@ $("report-incident").addEventListener("click", async () => {
   for(const node of [...time.parentNode.childNodes])if(node.nodeType===Node.TEXT_NODE||node.classList?.contains("required-mark"))timeTitle.append(node);
   time.parentNode.prepend(timeTitle);
   let draftWrites=Promise.resolve();
-  form.addEventListener("input",()=>{const draft=capture();draftWrites=draftWrites.then(()=>localPut("settings",draft)).catch(()=>{error.textContent="Could not save the draft on this device.";});});
+  form.addEventListener("input",()=>{if(submit.disabled)return;const draft=capture();draftWrites=draftWrites.then(()=>localPut("settings",draft)).catch(()=>{error.textContent="Could not save the draft on this device.";});});
   form.addEventListener("submit",async event=>{event.preventDefault();if(submit.disabled)return;error.textContent="";const data=new FormData(form),selected=data.getAll("incidentKind");other.required=selected.includes("other");injury.required=data.get("injured")==="yes";
     if(!selected.length){error.textContent="Select an incident type.";return;}if(!form.reportValidity())return;
     const period=form.querySelector('[name=period]:checked')?.value??"AM";
@@ -570,16 +686,30 @@ $("report-incident").addEventListener("click", async () => {
     const time24=`${String(Number(match[1])%12+(period==="PM"?12:0)).padStart(2,"0")}:${match[2]}`;
     const files=[...attachments.files];if(files.length>5||files.some(file=>file.size>10*1024*1024)||files.reduce((n,file)=>n+file.size,0)>15*1024*1024){error.textContent="Use up to 5 attachments, 10 MB each and 15 MB total.";return;}
     submit.disabled=true;submit.textContent="Saving...";
-    try{await draftWrites;const draft=capture();await queueOfflineIncident(savedProject,savedItem,{incidentType:selected.find(kind=>["injury","equipment_damage","property_damage","near_miss","other"].includes(kind))??"other",severity:"minor",occurredOn:String(data.get("occurredOn")),occurredTime:time24,location:String(data.get("location")),description:String(data.get("description")),details:JSON.stringify({people:draft.people,kinds:selected,otherType:other.value,injured:data.get("injured")==="yes",injuryDescription:injury.value,firstAid:data.get("firstAid")==="yes",hospitalTransport:data.get("hospitalTransport")==="yes",medicalProvider:String(data.get("medicalProvider"))})},files);await localDelete("settings",key);close();notice("Incident saved on this device. It will synchronize when connected and signed in.");void synchronizeOfflineLogs();await refreshIncidentEntries();}
+    try{await draftWrites;const draft=capture();await queueOfflineIncident(savedProject,savedItem,{incidentType:selected.find(kind=>["injury","equipment_damage","property_damage","near_miss","other"].includes(kind))??"other",severity:"minor",occurredOn:String(data.get("occurredOn")),occurredTime:time24,location:String(data.get("location")),description:String(data.get("description")),details:JSON.stringify({people:draft.people,kinds:selected,otherType:other.value,injured:data.get("injured")==="yes",injuryDescription:injury.value,firstAid:data.get("firstAid")==="yes",hospitalTransport:data.get("hospitalTransport")==="yes",medicalProvider:String(data.get("medicalProvider"))})},files,key);close();notice("Incident saved on this device. It will synchronize when connected and signed in.");void synchronizeOfflineLogs();}
     catch(cause){error.textContent=cause.message;submit.disabled=false;submit.textContent="Submit incident";}
   });
   dialog.addEventListener("cancel",event=>{event.preventDefault();close();});dialog.showModal();
 });
-async function refreshIncidentEntries(){
-  const owner=await activeOfflineOwner();const holder=$("offline-incidents")??element("section",{id:"offline-incidents"});if(!holder.parentNode)$("saved").after(holder);
-  holder.replaceChildren();if(!owner||owner.locked)return;
-  const reports=(await localAll("settings")).filter(row=>row.id.startsWith("incident:")&&row.ownerId===owner.ownerId).sort((a,b)=>b.capturedAt.localeCompare(a.capturedAt));
-  if(!reports.length)return;holder.append(element("h2",{},"Saved incident reports"));
-  for(const row of reports){const card=element("div",{className:"entry"});card.append(element("strong",{},`${row.taskName} ? ${prettyDate(row.fields.occurredOn)}`),element("p",{},row.fields.description),element("span",{className:`status ${row.status==="synced"?"synced":"pending"}`},row.status==="synced"?"Synced":"Pending sync"));if(row.error)card.append(element("p",{className:"error"},row.error));holder.append(card);}
+let incidentRefresh = 0;
+async function refreshIncidentEntries() {
+  const refresh = ++incidentRefresh;
+  const owner = await activeOfflineOwner();
+  const reports = !owner || owner.locked ? [] : (await localAll("settings"))
+    .filter(row => row.id.startsWith("incident:") && row.ownerId === owner.ownerId)
+    .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+  if (refresh !== incidentRefresh) return;
+
+  const entries = reports.map(row => {
+    const card = element("div", { className: "entry" });
+    const details = element("div", { className: "incident-entry-details" });
+    const synced = row.status === "synced";
+    details.append(element("strong", {}, `${row.taskName} · ${prettyDate(row.fields.occurredOn)}`), element("p", {}, row.fields.description));
+    if (row.error) details.append(element("p", { className: "error" }, row.error));
+    card.append(details, element("span", { className: `status ${synced ? "synced" : "pending"}` }, synced ? "Synced" : "Pending sync"));
+    return card;
+  });
+  $("incident-entries").replaceChildren(...entries);
+  $("offline-incidents").hidden = !entries.length;
 }
-subscribeOffline(()=>void refreshIncidentEntries());void refreshIncidentEntries();
+subscribeOffline(() => { void refreshIncidentEntries().catch(() => {}); });

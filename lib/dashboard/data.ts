@@ -1,6 +1,10 @@
 import { createClient } from "@/lib/supabase/server";
 import { listProjects, type ProjectRow } from "@/lib/projects/data";
-import { getCostEstimate, type CostCategory } from "@/lib/cost-estimate/data";
+import { getCostEstimate, getCostEstimateWithProgress, type CostCategory } from "@/lib/cost-estimate/data";
+import { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
+import { latestBaselineSlot } from "@/lib/cost-estimate/baseline-model";
+import { assessProjectSchedule, type ScheduleAssessment } from "@/lib/projects/schedule-assessment";
+import { manilaToday } from "@/components/admin/dashboard/calendar-model";
 import { sumCosts } from "@/lib/task-progress/calculate";
 import { listEquipment } from "@/lib/equipment/data";
 import { listAssignments, listWorkers } from "@/lib/workers/data";
@@ -28,6 +32,7 @@ export type DashboardProject = {
   /** Saved task/category costs, matching the project's Cost overview. */
   spent: number;
   remaining: number | null;
+  scheduleAssessment?: Pick<ScheduleAssessment, "risk" | "reason" | "referenceDate" | "forecastDate" | "differenceDays">;
 };
 
 export type RequestPriority = "routine" | "urgent" | "emergency";
@@ -109,8 +114,36 @@ function projectProgress(categories: CostCategory[], project: ProjectRow, today:
   return { actual, expected: dated ? expected : null };
 }
 
-async function summarizeProject(project: ProjectRow, today: Date): Promise<DashboardProject> {
-  const estimate = await getCostEstimate(project.id);
+async function loadExecutiveSchedule(project: ProjectRow, today: string) {
+  const [costData, baselines] = await Promise.all([
+    getCostEstimateWithProgress(project.id, true).catch(() => null),
+    listScheduleBaselines(project.id),
+  ]);
+  if (!costData) {
+    return {
+      estimate: await getCostEstimate(project.id),
+      scheduleAssessment: {
+        risk: "unassessed" as const, reason: "Schedule or progress records could not be loaded.",
+        referenceDate: null, forecastDate: null, differenceDays: null,
+      },
+    };
+  }
+
+  const { estimate, taskRecords, categoryRecords } = costData;
+  const baseline = latestBaselineSlot(baselines.baselines ?? [], 0);
+  const { risk, reason, referenceDate, forecastDate, differenceDays } = assessProjectSchedule({
+    project, categories: estimate.categories, taskRecords, categoryRecords, today, baseline,
+  });
+  return { estimate, scheduleAssessment: {
+    risk, reason: baselines.error ? "Baseline records could not be loaded." : baseline ? reason : "Baseline not set.",
+    referenceDate, forecastDate, differenceDays,
+  } };
+}
+
+async function summarizeProject(project: ProjectRow, today: Date, executiveDate?: string): Promise<DashboardProject> {
+  const { estimate, scheduleAssessment } = executiveDate
+    ? await loadExecutiveSchedule(project, executiveDate)
+    : { estimate: await getCostEstimate(project.id), scheduleAssessment: undefined };
   const { actual, expected } = projectProgress(estimate.categories, project, today);
   const spent = sumCosts(estimate.summary.costsToDate);
   return {
@@ -125,6 +158,7 @@ async function summarizeProject(project: ProjectRow, today: Date): Promise<Dashb
     budget: project.allocatedBudget,
     spent,
     remaining: project.allocatedBudget != null ? project.allocatedBudget - spent : null,
+    scheduleAssessment,
   };
 }
 
@@ -132,9 +166,10 @@ async function summarizeProject(project: ProjectRow, today: Date): Promise<Dashb
  * Everything the dashboard shows, for whoever's signed in — RLS scopes it
  * (an admin sees every project, a foreman their own).
  */
-export async function getDashboardData(): Promise<DashboardData> {
+export async function getDashboardData({ includeExecutiveSchedule = false } = {}): Promise<DashboardData> {
   const supabase = await createClient();
   const today = new Date();
+  const executiveDate = includeExecutiveSchedule ? manilaToday(today) : undefined;
 
   const [
     projects,
@@ -190,7 +225,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   );
   const [activeProjects, { data: tasks }, { data: categories }, { data: profiles }] =
     await Promise.all([
-      Promise.all(active.map((project) => summarizeProject(project, today))),
+      Promise.all(active.map((project) => summarizeProject(project, today, executiveDate))),
       taskIds.length > 0
         ? supabase.from("estimate_tasks").select("id, task_name, project_id").in("id", taskIds)
         : Promise.resolve({ data: [] as never[] }),

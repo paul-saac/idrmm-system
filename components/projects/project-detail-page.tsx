@@ -26,14 +26,8 @@ import {
   listMaterialBreakdownEntries,
   listProjectMaterials,
   listProgressMaterialUsage,
-  summarizeMaterials,
-  type MaterialsOverviewCounts,
 } from "@/lib/materials/data";
 import { listMaterialPurchases } from "@/lib/materials/purchases";
-import {
-  computeMaterialStocks,
-  summarizeMaterialStocks,
-} from "@/lib/materials/purchases-model";
 import { buildMaterialRecords } from "@/lib/materials/records";
 import { listMaterialRequests } from "@/lib/material-requests/data";
 import { listEquipmentRequests } from "@/lib/equipment-requests/data";
@@ -268,21 +262,6 @@ async function ProjectDetailContent({
         ? { ...project, status: syncedStatus }
       : project;
 
-  const materialStocks = computeMaterialStocks(materialPurchases, progressMaterialUsage);
-  const stockSummary = summarizeMaterialStocks(materialStocks);
-  const materialsCounts: MaterialsOverviewCounts =
-    materialStocks.length > 0
-      ? {
-          totalMaterials: Math.max(materialRecords.length, stockSummary.totalMaterials),
-          availableMaterials: stockSummary.availableMaterials,
-          lowStockMaterials: stockSummary.lowStockMaterials,
-          consumedMaterials: stockSummary.outOfStockMaterials,
-        }
-      : {
-          ...summarizeMaterials(materials),
-          totalMaterials: materialRecords.length,
-        };
-
   return (
     <ProjectAccessProvider canEdit={projectAccess === "edit"}>
     <ProjectDetailView
@@ -290,7 +269,6 @@ async function ProjectDetailContent({
       projectManagers={projectManagers}
       foremen={foremen}
       costEstimate={costEstimate}
-      materialsCounts={materialsCounts}
       materialPurchases={materialPurchases}
       isAssignedProjectManager={sessionProfile?.role === "project_manager" && project.projectManagerId === sessionProfile.id}
       materialRecords={materialRecords}

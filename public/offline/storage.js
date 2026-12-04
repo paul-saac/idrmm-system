@@ -70,11 +70,16 @@ export async function registerOfflineWorker() {
     registration.active.postMessage({ type: "OFFLINE_READY" }, [channel.port2]);
   });
 }
-export async function prepareOfflineProject(projectId, workDate) {
+export async function prepareOfflineProject(projectId, workDate, expectedOwnerId) {
   await registerOfflineWorker();
   const response = await fetch(`/api/offline/projects/${projectId}${workDate ? `?workDate=${encodeURIComponent(workDate)}` : ""}`, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(30000) });
   if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || "Could not prepare this project. Sign in and retry."); }
   const project = await response.json();
+  if (expectedOwnerId) {
+    const owner = await activeOfflineOwner();
+    if (owner?.locked || owner?.ownerId !== expectedOwnerId || project.ownerId !== expectedOwnerId)
+      throw new Error("Sign in with the account that saved this offline project.");
+  }
   const previous = await localGet("projects", projectKey(project.ownerId, project.id));
   const dated = Object.fromEntries(Object.entries(project.states).map(([key, value]) => [`${key}:${project.workDate}`, value]));
   await localPut("projects", { ...project, id: projectKey(project.ownerId, project.id), projectId: project.id,
@@ -91,8 +96,9 @@ export async function queueOfflineLog(project, item, workDate, input, expectedVe
   const owner = await activeOfflineOwner();
   if (owner?.locked || owner?.ownerId !== project.ownerId) throw new Error("Sign in with the original account before preparing offline work.");
   if (workDate < (project.availableFrom ?? project.workDate) || workDate > manilaDate()) throw new Error("Choose a work date between the download date and today.");
+  const { photoFiles = [], ...values } = structuredClone(input);
   const queued = { id: crypto.randomUUID(), ownerId: project.ownerId, projectId: project.projectId ?? project.id,
-    kind: item.kind, itemId: item.id, workDate, capturedAt: new Date().toISOString(), expectedVersion, input: structuredClone(input), status: "pending", attempted: false };
+    kind: item.kind, itemId: item.id, workDate, capturedAt: new Date().toISOString(), expectedVersion, input: values, photoFiles, status: "pending", attempted: false };
   let duplicate = false, stockError = null;
   await transaction(["outbox", "drafts"], true, tx => {
     const request = tx.objectStore("outbox").getAll();
@@ -116,18 +122,88 @@ export async function queueOfflineLog(project, item, workDate, input, expectedVe
   return queued;
 }
 
-async function claim(id) {
-  return transaction(["outbox"], true, (tx, done) => {
-    const store = tx.objectStore("outbox"), request = store.get(id);
+async function claim(id, storeName = "outbox") {
+  return transaction([storeName], true, (tx, done) => {
+    const store = tx.objectStore(storeName), request = store.get(id);
     request.onsuccess = () => {
       const row = request.result;
       if (!row || ["synced", "needs-review"].includes(row.status) || row.leaseUntil > Date.now()) return done(null);
-      const next = { ...row, status: "syncing", attempted: true, leaseUntil: Date.now() + 60000 };
+      const next = { ...row, status: "syncing", attempted: true, leaseUntil: Date.now() + 150000 };
       store.put(next); done(next);
     };
   });
 }
 let running = false, retryAfter = 0, failures = 0;
+const awaitingSync = row => ["pending", "syncing", "auth-required"].includes(row.status);
+
+export async function listOfflinePurchases(ownerId) {
+  return (await localAll("settings")).filter(row => row.id.startsWith("purchase:") && row.ownerId === ownerId);
+}
+
+export async function queueOfflinePurchase(project, date, items, replacesId) {
+  const owner = await activeOfflineOwner();
+  if (!project.canRecordPurchases || !owner || owner.locked || owner.ownerId !== project.ownerId)
+    throw new Error("This account cannot record purchases for the offline project.");
+  const batchId = crypto.randomUUID();
+  const row = { id: `purchase:${batchId}`, batchId, ownerId: owner.ownerId, projectId: project.projectId, date, items,
+    capturedAt: new Date().toISOString(), status: "pending" };
+  const saved = await transaction(["settings"], true, (tx, done) => {
+    const store = tx.objectStore("settings");
+    if (!replacesId) { store.add(row); done(true); return; }
+    const request = store.get(replacesId);
+    request.onsuccess = () => {
+      const previous = request.result;
+      if (previous?.status !== "needs-review" || previous.ownerId !== row.ownerId || previous.projectId !== row.projectId) return done(false);
+      store.add(row); store.delete(replacesId); done(true);
+    };
+  });
+  if (!saved) throw new Error("This purchase changed in another tab. Reopen it before editing.");
+  changed();
+}
+
+async function synchronizeOfflinePurchases(purchases) {
+  const updatedProjects = new Set();
+  try {
+    for (const candidate of purchases.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))) {
+      const row = await claim(candidate.id, "settings");
+      if (!row) continue;
+      changed();
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ operation: "offline-create", ownerId: row.ownerId, batchId: row.batchId, date: row.date, itemsCount: row.items.length }))
+        form.set(key, String(value));
+      row.items.forEach(({ files, ...values }, index) => {
+        for (const [key, value] of Object.entries(values)) form.set(`item_${index}_${key}`, String(value));
+        for (const file of files) form.append(`item_${index}_receipt`, file, file.name);
+      });
+      try {
+        const response = await fetch(`/api/projects/${row.projectId}/material-purchases`, { method: "POST", body: form,
+          credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(120000) });
+        const result = await response.json();
+        if (response.ok && result.success && result.batchId === row.batchId && result.purchases?.length === row.items.length) {
+          await localPut("settings", { ...row, status: "synced", leaseUntil: 0, error: undefined,
+            items: row.items.map(item => ({ ...item, files: [] })) });
+          updatedProjects.add(row.projectId);
+          continue;
+        }
+        const status = response.status === 401 ? "auth-required" : [400, 403, 413, 422].includes(response.status) ? "needs-review" : "pending";
+        await localPut("settings", { ...row, status, leaseUntil: 0, error: result.error || "Could not confirm synchronization." });
+        if (status === "auth-required") return false;
+        if (status === "pending") return false;
+      } catch {
+        await localPut("settings", { ...row, status: "pending", leaseUntil: 0, error: "Connection interrupted. Your purchase is saved and will retry safely." });
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    for (const projectId of updatedProjects) {
+      // Refresh confirmed inventory, when reachable, without reclassifying a saved purchase on failure.
+      try { await prepareOfflineProject(projectId); } catch { /* The next download can refresh stock. */ }
+      window.dispatchEvent(new CustomEvent("idrmm-offline-synced", { detail: { projectId } }));
+    }
+  }
+}
+
 export async function synchronizeOfflineLogs(force = false) {
   if (running || navigator.onLine === false || !force && Date.now() < retryAfter) return;
   running = true;
@@ -135,23 +211,36 @@ export async function synchronizeOfflineLogs(force = false) {
     const owner = await activeOfflineOwner();
     if (!owner || owner.locked) return;
     await synchronizeOfflineIncidents(owner.ownerId);
-    const pending = (await localAll("outbox")).filter(row => row.ownerId === owner.ownerId && ["pending", "syncing", "auth-required"].includes(row.status)).sort((a, b) => a.workDate.localeCompare(b.workDate) || a.capturedAt.localeCompare(b.capturedAt));
-    if (!pending.length) return;
+    const pending = (await localAll("outbox")).filter(row => row.ownerId === owner.ownerId && awaitingSync(row)).sort((a, b) => a.workDate.localeCompare(b.workDate) || a.capturedAt.localeCompare(b.capturedAt));
+    const purchases = (await listOfflinePurchases(owner.ownerId)).filter(awaitingSync);
+    if (!pending.length && !purchases.length) return;
     const session = await fetch("/api/offline/session", { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
     if (session.status === 401) {
       for (const row of pending) if (row.status !== "auth-required") await localPut("outbox", { ...row, status: "auth-required", leaseUntil: 0, error: "Sign in again with the original account to synchronize." });
+      for (const row of purchases) if (row.status !== "auth-required") await localPut("settings", { ...row, status: "auth-required", leaseUntil: 0, error: "Sign in again with the original account to synchronize." });
       return;
     }
     if (!session.ok) throw new Error("Connection unavailable.");
     const account = await session.json();
     if (account.id !== owner.ownerId) { await lockOfflineWorkspace(); return; }
+    const purchasesSynced = await synchronizeOfflinePurchases(purchases);
     for (const candidate of pending) {
       const row = await claim(candidate.id); if (!row) continue;
       changed();
       let response, result;
       try {
-        response = await fetch("/api/offline/sync", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", cache: "no-store",
-          body: JSON.stringify(row), signal: AbortSignal.timeout(25000) });
+        const { photoFiles = [], ...submission } = row;
+        let body = JSON.stringify(submission);
+        let headers = { "Content-Type": "application/json" };
+        if (photoFiles.length) {
+          const form = new FormData();
+          form.set("submission", body);
+          for (const file of photoFiles) form.append("photos", file, file.name);
+          body = form;
+          headers = undefined;
+        }
+        response = await fetch("/api/offline/sync", { method: "POST", headers, credentials: "same-origin", cache: "no-store",
+          body, signal: AbortSignal.timeout(photoFiles.length ? 120000 : 25000) });
         result = await response.json();
       } catch {
         await localPut("outbox", { ...row, status: "pending", leaseUntil: 0, error: "Connection interrupted. Your entry is saved and will retry safely." });
@@ -164,7 +253,7 @@ export async function synchronizeOfflineLogs(force = false) {
           throw new Error("Invalid synchronization receipt.");
         }
         await transaction(["outbox", "projects"], true, tx => {
-          tx.objectStore("outbox").put({ ...row, status: "synced", leaseUntil: 0, error: undefined, synchronizedAt: new Date().toISOString() });
+          tx.objectStore("outbox").put({ ...row, photoFiles: [], status: "synced", leaseUntil: 0, error: undefined, synchronizedAt: new Date().toISOString() });
           const store = tx.objectStore("projects"), request = store.get(projectKey(row.ownerId, row.projectId));
           request.onsuccess = () => { if (request.result) store.put({ ...request.result,
             states: { ...request.result.states, [`${row.kind}-${row.itemId}:${row.workDate}`]: result.state },
@@ -180,6 +269,7 @@ export async function synchronizeOfflineLogs(force = false) {
         throw new Error("Server unavailable.");
       }
     }
+    if (!purchasesSynced) throw new Error("Purchase synchronization will retry.");
     failures = 0; retryAfter = 0;
   } catch {
     retryAfter = Date.now() + Math.min(120000, 5000 * 2 ** Math.min(failures++, 5));
@@ -193,12 +283,17 @@ export async function offlineEntryState(project, item, date) {
   return { version: null, totalQuantity: project.totals?.[item.key] ?? project.states[item.key]?.totalQuantity ?? 0, input: null };
 }
 
-export async function queueOfflineIncident(project, item, fields, files) {
+export async function queueOfflineIncident(project, item, fields, files, draftId) {
   const owner = await activeOfflineOwner();
   if (!owner || owner.locked || owner.ownerId !== project.ownerId) throw new Error("Prepare this project with the original account first.");
   const row = { id: `incident:${crypto.randomUUID()}`, ownerId: owner.ownerId, projectId: project.projectId, itemId: item.id, kind: item.kind,
     taskName: item.name, fields, files, capturedAt: new Date().toISOString(), status: "pending" };
-  await localPut("settings", row); changed(); return row;
+  await transaction(["settings"], true, tx => {
+    const store = tx.objectStore("settings");
+    store.add(row);
+    store.delete(draftId);
+  });
+  changed();
 }
 async function synchronizeOfflineIncidents(ownerId) {
   const rows = (await localAll("settings")).filter(row => row.id.startsWith("incident:") && row.ownerId === ownerId && row.status !== "synced");
@@ -210,7 +305,7 @@ async function synchronizeOfflineIncidents(ownerId) {
     for (const file of row.files) form.append("attachments",file,file.name);
     const response = await fetch("/api/offline/incidents",{method:"POST",body:form,credentials:"same-origin",signal:AbortSignal.timeout(30000)});
     const result = await response.json();
-    await localPut("settings",{...row,status:response.ok?"synced":"pending",error:result.error,files:response.ok?[]:row.files}); changed();
+    await localPut("settings",{...row,status:response.ok?"synced":"pending",error:result.error,files:response.ok?[]:row.files});
     if (!response.ok) break;
   }
 }

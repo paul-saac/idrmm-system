@@ -9,6 +9,7 @@ export function localGet(store: string, id: string): Promise<unknown>;
 export function localAll(store: "outbox"): Promise<OfflineSubmission[]>;
 export function localAll(store: "projects"): Promise<(Omit<OfflineProject, "id"> & { id: string; projectId: number })[]>;
 export function synchronizeOfflineLogs(force?: boolean): Promise<void>;
+export function listOfflinePurchases(ownerId: string | undefined): Promise<{ status: OfflineSubmission["status"] }[]>;
 export function queueOfflineLog(project: OfflineProject, item: OfflineItem, date: string, input: OfflineInput, expectedVersion: string | null): Promise<OfflineSubmission>;
 export function offlineEntryState(project: OfflineProject, item: OfflineItem, date: string): Promise<OfflineState>;
 export function manilaDate(): string;

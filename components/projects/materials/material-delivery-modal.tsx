@@ -10,7 +10,7 @@ import { Modal, ModalFooter, ModalHeaderAddon } from "@/components/ui/modal";
 import { DatePicker } from "@/components/ui/date-picker";
 import { RequiredMark } from "@/components/ui/required-mark";
 import { recordMaterialDelivery } from "@/lib/materials/purchase-client";
-import { deliveryStatus, materialReceipts, validateActualReceiptDate, type MaterialPurchase } from "@/lib/materials/purchases-model";
+import { deliveryStatus, materialReceipts, receiptDaysLate, receiptDelayLabel, validateActualReceiptDate, type MaterialPurchase } from "@/lib/materials/purchases-model";
 
 const inputClass = "h-[38px] w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-400";
 const number = (value: number) => Number(value).toLocaleString("en-PH", { maximumFractionDigits: 3 });
@@ -41,6 +41,10 @@ export function MaterialDeliveryModal({ projectId, purchase, canUpdate, startRec
   const canRecord = canUpdate && remaining > 0;
   const editable = canRecord && recording;
   const status = deliveryStatus(purchase);
+  const receiptDateCell = (date: string, actual = true) => {
+    const lateDays = actual ? receiptDaysLate(purchase.expected_delivery_date, date) : 0;
+    return <td className="px-6 py-3">{day(date)}{lateDays > 0 && <span className="mt-0.5 block text-xs font-medium text-amber-800">{receiptDelayLabel(lateDays)}</span>}</td>;
+  };
   const attachments = purchaseAttachments(purchase);
   const purchaseDescription = `Purchased ${day(purchase.purchase_date)}`;
   let dateError: string | null = null;
@@ -103,8 +107,8 @@ export function MaterialDeliveryModal({ projectId, purchase, canUpdate, startRec
     </form>}
     <section className="-mx-6"><h3 className="border-b border-zinc-200 bg-zinc-100 px-6 py-3 text-sm font-medium text-zinc-700">Received materials history</h3>
       <table className="w-full text-left text-sm"><thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500"><tr><th className="px-6 py-2 font-medium">Received date</th><th className="px-3 py-2 text-right font-medium">Quantity</th><th className="px-6 py-2 font-medium">Recorded by</th></tr></thead>
-        <tbody className="divide-y divide-zinc-100">{purchase.deliveries?.length ? [...purchase.deliveries].sort((a,b) => b.received_date.localeCompare(a.received_date) || b.id-a.id).map(row => <tr key={row.id}><td className="px-6 py-3">{day(row.received_date)}</td><td className="px-3 py-3 text-right tabular-nums">{number(row.quantity)} {purchase.unit}</td><td className="px-6 py-3"><span>{row.received_by_name}</span><span className="mt-0.5 block text-xs text-zinc-400">{new Date(row.created_at).toLocaleString("en-PH", {timeZone:"Asia/Manila", dateStyle:"medium", timeStyle:"short"})}</span></td></tr>)
-        : materialReceipts(purchase).map((row,index) => <tr key={index}><td className="px-6 py-3">{day(row.date)}</td><td className="px-3 py-3 text-right">{number(row.quantity)} {purchase.unit}</td><td className="px-6 py-3 text-zinc-500">Recorded with purchase</td></tr>)}
+        <tbody className="divide-y divide-zinc-100">{purchase.deliveries?.length ? [...purchase.deliveries].sort((a,b) => b.received_date.localeCompare(a.received_date) || b.id-a.id).map(row => <tr key={row.id}>{receiptDateCell(row.received_date)}<td className="px-3 py-3 text-right tabular-nums">{number(row.quantity)} {purchase.unit}</td><td className="px-6 py-3"><span>{row.received_by_name}</span><span className="mt-0.5 block text-xs text-zinc-400">{new Date(row.created_at).toLocaleString("en-PH", {timeZone:"Asia/Manila", dateStyle:"medium", timeStyle:"short"})}</span></td></tr>)
+        : materialReceipts(purchase).map((row,index) => <tr key={index}>{receiptDateCell(row.date, !!purchase.initial_received_date)}<td className="px-3 py-3 text-right">{number(row.quantity)} {purchase.unit}</td><td className="px-6 py-3 text-zinc-500">Recorded with purchase</td></tr>)}
         {!Number(purchase.received_quantity) && <tr><td colSpan={3} className="px-6 py-5 text-zinc-400">No materials received yet.</td></tr>}</tbody>
       </table>
     </section>

@@ -21,33 +21,41 @@ const dateAt = (time: string) => new Date(`${time.length === 10 ? `${time}T12:00
 const hourLabel = (time: string) => dateAt(time).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric" });
 const temperature = (value: number) => `${Math.round(value)}°`;
 
-/** One independently loading header card; opening its panel reuses the loaded forecast. */
-export function ProjectWeather({ projectId, cityId, savingProject = false }: { projectId: number; cityId?: number | null; savingProject?: boolean }) {
+type WeatherProps =
+  | { projectId: number; cityId?: number | null; savingProject?: boolean; variant?: "header" }
+  | { projectId?: never; cityId: number; savingProject?: never; variant: "dashboard" };
+
+/** Opening the weather panel reuses the forecast already loaded by the card. */
+export function ProjectWeather({ projectId, cityId, savingProject = false, variant = "header" }: WeatherProps) {
   const city = projectCity(cityId);
+  const selectedCityId = city?.id;
+  const dashboard = variant === "dashboard";
+  const weatherPath = dashboard ? "/api/dashboard/weather" : `/api/projects/${projectId}/weather`;
   const [state, setState] = useState<{ weather?: Weather; cityId?: number; projectId?: number; error?: string }>({});
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const hourlyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!city || savingProject) return;
+    if (!selectedCityId || savingProject) return;
     const controller = new AbortController();
     async function load() {
       setLoading(true);
       try {
-        const response = await fetch(`/api/projects/${projectId}/weather`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(weatherPath, { signal: controller.signal, cache: "no-store" });
         const data = await response.json();
-        if (!response.ok || !data.weather || data.cityId !== city!.id) throw new Error(data.error || "The project location has changed. Refresh weather to try again.");
-        if (!controller.signal.aborted) setState({ weather: data.weather, cityId: city!.id, projectId });
+        if (!response.ok || !data.weather || data.cityId !== selectedCityId) throw new Error(data.error || "The weather location has changed. Refresh weather to try again.");
+        if (!controller.signal.aborted) setState({ weather: data.weather, cityId: selectedCityId, projectId });
       } catch (failure) {
-        if (!controller.signal.aborted) setState({ error: failure instanceof Error ? failure.message : "Weather is temporarily unavailable.", cityId: city!.id, projectId });
+        if (!controller.signal.aborted) setState({ error: failure instanceof Error ? failure.message : "Weather is temporarily unavailable.", cityId: selectedCityId, projectId });
       } finally { if (!controller.signal.aborted) setLoading(false); }
     }
     void load();
     return () => controller.abort();
-  }, [projectId, city?.id, attempt, savingProject]); // eslint-disable-line react-hooks/exhaustive-deps
-  const matching = state.cityId === city?.id && state.projectId === projectId;
+  }, [projectId, selectedCityId, weatherPath, attempt, savingProject]);
+  const matching = state.cityId === selectedCityId && state.projectId === projectId;
   const weather = matching ? state.weather : undefined;
+  const today = weather?.days[0];
   const message = !city ? "Select a city in Edit project." : savingProject ? "Updating location..." : matching && state.error ? state.error : "Loading weather...";
   const minimum = weather ? Math.min(...weather.days.map(day => day.low)) : 0;
   const maximum = weather ? Math.max(...weather.days.map(day => day.high)) : 0;
@@ -56,14 +64,19 @@ export function ProjectWeather({ projectId, cityId, savingProject = false }: { p
 
   return <>
     <button type="button" onClick={() => setOpen(true)} aria-label="View weather forecast" aria-haspopup="dialog"
-      className="flex min-w-0 cursor-pointer flex-col justify-center px-4 py-4 text-left transition-colors hover:bg-zinc-300/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-500 sm:px-6 xl:px-8">
-      <span className="text-xs font-medium tracking-wider text-zinc-500 uppercase">Today&apos;s weather</span>
+      className={`flex min-w-0 cursor-pointer flex-col justify-center py-4 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-500 ${dashboard ? "w-full px-5 hover:bg-zinc-50" : "px-4 hover:bg-zinc-300/30 sm:px-6 xl:px-8"}`}>
+      <span className="text-xs font-medium tracking-wider text-zinc-500 uppercase">{dashboard && city ? city.name : "Today's weather"}</span>
       <span className="mt-1.5 flex min-w-0 items-center gap-2 text-lg leading-7 font-semibold text-zinc-900">
         {weather ? <><WeatherIcon code={weather.code} className="size-5 shrink-0 text-zinc-600" />{temperature(weather.temperature)}C</>
           : <span className="text-zinc-500">{!city ? "Location not set" : matching && state.error ? "Unavailable" : "Loading..."}</span>}
         <Info aria-hidden className="size-3.5 shrink-0 text-zinc-400" />
       </span>
       <span className="mt-1 text-xs leading-relaxed text-zinc-500">{weather ? weatherDescription(weather.code) : !city ? "Choose a city to view weather" : "View forecast details"}</span>
+      {dashboard && today && <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-zinc-600">
+        <span>High {temperature(today.high)}C</span>
+        <span>Low {temperature(today.low)}C</span>
+        {today.rainChance != null && <span>Rain chance {today.rainChance}%</span>}
+      </span>}
     </button>
     <Modal open={open} onClose={() => setOpen(false)} title="Weather forecast" description={city?.name} icon={<CloudSun className="size-5" />}>
       <ModalHeaderActions>

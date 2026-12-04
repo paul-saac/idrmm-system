@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, WifiOff } from "lucide-react";
+import { Cloud, Download } from "lucide-react";
 import { useProjectCanEdit } from "@/components/projects/project-access-context";
 import { activeOfflineOwner, localAll, prepareOfflineProject, synchronizeOfflineLogs } from "@/public/offline/storage.js";
 
@@ -21,7 +21,7 @@ export function OfflineProjectControl({ projectId }: { projectId: number }) {
   if (!canEdit) return null;
   return <div className="flex max-w-sm flex-col items-end gap-1.5">
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {ready && <a href={`/offline/index.html?project=${projectId}`} className="flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-sm font-medium text-zinc-100 hover:bg-zinc-700"><WifiOff className="size-4" />Offline workspace</a>}
+      {ready && <a href={`/offline/index.html?project=${projectId}`} className="flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-sm font-medium text-zinc-100 hover:bg-zinc-700"><Cloud className="size-4" aria-hidden="true" />Offline workspace</a>}
       <button type="button" disabled={busy} title="Save task information in this browser on a trusted device for offline daily logging."
         onClick={async () => {
           if (busy) return;

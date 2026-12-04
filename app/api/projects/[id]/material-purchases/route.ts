@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { sameOfflineOrigin, offlineHeaders as headers } from "@/lib/offline/http";
 import { saveMaterialPurchase, editMaterialPurchase, deleteMaterialPurchase, recordMaterialDelivery } from "@/lib/materials/purchase-actions";
+import { getSessionProfile } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +30,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const form = await new Response(body, { headers: { "Content-Type": contentType } }).formData();
     const operation = String(form.get("operation") ?? "");
     const id = Number(form.get("purchaseId"));
-    if (!["create", "edit", "delete", "receive"].includes(operation) || operation !== "create" && (!Number.isSafeInteger(id) || id <= 0))
+    if (!["create", "offline-create", "edit", "delete", "receive"].includes(operation) || !["create", "offline-create"].includes(operation) && (!Number.isSafeInteger(id) || id <= 0))
       return Response.json({ error: "Invalid purchase action." }, { status: 400, headers });
+    if (operation === "offline-create") {
+      const profile = await getSessionProfile();
+      if (!profile) return Response.json({ error: "Sign in again to synchronize." }, { status: 401, headers });
+      if (profile.id !== form.get("ownerId")) return Response.json({ error: "Sign in with the account that recorded this purchase." }, { status: 403, headers });
+      const batchId = String(form.get("batchId") ?? "");
+      const result = await saveMaterialPurchase(projectId, form, { ownerId: profile.id, batchId });
+      const status = "retryable" in result && result.retryable ? 503 : result.error ? result.error === "Project access denied." ? 403 : 422 : 200;
+      return Response.json({ ...result, batchId }, { status, headers });
+    }
     // Each function enforces the operation-specific role, project access,
     // active session, database guards, and duplicate/concurrent receipt protection.
     const result = operation === "create" ? await saveMaterialPurchase(projectId, form)

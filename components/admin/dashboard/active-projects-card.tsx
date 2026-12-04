@@ -41,7 +41,7 @@ export function ActiveProjectsCard({
     <section className="overflow-hidden rounded border border-zinc-200 bg-white">
       <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-zinc-900">Active projects</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">Your Projects</h2>
           <span className="text-xs tabular-nums text-zinc-400">
             {projects.length}
           </span>

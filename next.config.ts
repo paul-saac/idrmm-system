@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
       { source: "/offline-sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
       { source: "/offline/:path*", headers: [
         { key: "Cache-Control", value: "no-cache" }, { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },
+        { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },
       ] },
     ];
   },
@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
   // option's own doc comment in node_modules/next/dist/docs for why that
   // overhead matters right at the edge of the limit.
   experimental: {
+    // The offline log route accepts six 5 MB photos and bounds the payload itself.
+    proxyClientMaxBodySize: "32mb",
     serverActions: {
       bodySizeLimit: "20mb",
     },
