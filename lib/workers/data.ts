@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
-import { toIsoDate } from "@/lib/task-progress/calculate";
+import { manilaToday } from "@/components/admin/dashboard/calendar-model";
+import type { EquipmentTaskUseStatus } from "@/lib/equipment/usage-status";
 import {
   categoryForTitle,
   isMemberCategory,
@@ -51,6 +52,9 @@ export type WorkerAssignment = {
   startDate: string | null;
   endDate: string | null;
   open: boolean;
+  useStatus?: EquipmentTaskUseStatus;
+  actualStartDate?: string | null;
+  canViewProject?: boolean;
 };
 
 /** Every task's current set of assigned worker ids, for one project —
@@ -137,23 +141,35 @@ export async function listHoursWorked(): Promise<HoursWorked[]> {
 
 /** Every member's assignments, across every project — see
  * team_assignments (0060). Empty until that migration has run. */
-export async function listAssignments(): Promise<WorkerAssignment[]> {
+export async function listAssignments({ includeSkilledProgress = false } = {}): Promise<WorkerAssignment[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("team_assignments");
+  const [{ data, error }, { data: skilledProgress }] = await Promise.all([
+    supabase.rpc("team_assignments"),
+    includeSkilledProgress ? supabase.rpc("skilled_worker_assignment_progress") : Promise.resolve({ data: null }),
+  ]);
   if (error) return [];
 
-  const today = toIsoDate(new Date());
-  return (data ?? []).map((row) => ({
-    workerId: row.worker_id,
-    kind: row.item_kind,
-    itemId: row.item_id,
-    itemName: row.item_name,
-    projectId: row.project_id,
-    projectName: row.project_name,
-    startDate: row.start_date,
-    endDate: row.end_date,
-    open: !row.project_completed && (row.end_date === null || row.end_date >= today),
-  }));
+  const today = manilaToday();
+  const progressByAssignment = new Map((skilledProgress ?? []).map(row => [`${row.worker_id}:${row.project_id}:${row.item_key}`, row]));
+  return (data ?? []).map((row) => {
+    const progress = progressByAssignment.get(`${row.worker_id}:${row.project_id}:${row.item_kind}-${row.item_id}`);
+    const startDate = progress ? progress.start_date : row.start_date;
+    const endDate = progress ? progress.end_date : row.end_date;
+    return {
+      workerId: row.worker_id,
+      kind: row.item_kind,
+      itemId: row.item_id,
+      itemName: row.item_name,
+      projectId: row.project_id,
+      projectName: row.project_name,
+      startDate,
+      endDate,
+      open: progress
+        ? progress.use_status === "ongoing" || (progress.use_status !== "completed" && (endDate ?? startDate ?? "") >= today)
+        : !row.project_completed && (endDate === null || endDate >= today),
+      ...(progress && { useStatus: progress.use_status, actualStartDate: progress.actual_start, canViewProject: progress.can_view_project }),
+    };
+  });
 }
 
 /** A crew on the Team page's Groups tab — see 0067_member_groups.sql.

@@ -92,3 +92,18 @@ test('server-confirmed descendants are retained on rollback and older responses 
  const third=queue.enqueue([move(23,22)],callbacks);await tick();completions[2]({changes:[move(23,22)]});await third;
  assert.equal(confirmed.length,1);
 });
+
+test('the queue sends the original gesture and uses the last saved dates for a follow-up edit',async()=>{
+ const requests=[], pending=[];
+ const queue=createScheduleMoveQueue(changes=>{requests.push(plain(changes));return new Promise(resolve=>pending.push(resolve));});
+ const callbacks={onBusy(){},onIdle(){},onRollback(){assert.fail('Unexpected rollback');}};
+ const first=queue.enqueue([move(23)],callbacks,[move(22)]);
+ const second=queue.enqueue([move(27,23)],callbacks,[move(26,23)]);
+ await tick();
+ assert.equal(requests[0][0].start,'2026-03-22');
+ pending[0]({changes:[move(24)]});await first;await tick();
+ assert.equal(requests[1][0].start,'2026-03-26');
+ assert.equal(requests[1][0].previousStart,'2026-03-24');
+ assert.equal(requests[1][0].previousEnd,'2026-03-27');
+ pending[1]({changes:[move(26,24)]});await second;
+});

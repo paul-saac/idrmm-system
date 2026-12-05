@@ -8,7 +8,7 @@ import { validImportResources, type ImportResources } from "@/lib/bom-import/est
 import { validOtherCostChanges, type OtherCostChange } from "./other-cost-lines";
 import { recordGanttCheckpoint } from "@/lib/cost-estimate/undo-redo";
 import type { CostCategory } from "@/lib/cost-estimate/data";
-import { projectScheduleDates } from "./schedule-dates";
+import { manilaToday } from "@/components/admin/dashboard/calendar-model";
 import { moveSelectedSchedules } from "./schedule-actions";
 
 export type CostEstimateActionState = {
@@ -176,17 +176,14 @@ export async function createCategory(
     }
 
     const supabase = await createClient();
-    const { data: project, error: projectError } = await supabase.from("projects")
-      .select("start_date, target_end_date").eq("id", projectId).single();
-    if (projectError || !project) return { error: "Could not load the project schedule. Please retry." };
-    const dates = projectScheduleDates(project.start_date, project.target_end_date);
+    const today = manilaToday();
     const { data, error } = await supabase
       .from("estimate_categories")
       .insert({
         project_id: projectId,
         category_name: categoryName,
-        planned_start_date: dates.start,
-        planned_end_date: dates.end,
+        planned_start_date: today,
+        planned_end_date: today,
       })
       .select("id")
       .single();
@@ -575,12 +572,9 @@ export async function createTask(
 
     const supabase = await createClient();
     if (!fields.plannedStartDate || !fields.plannedEndDate) {
-      const { data: project, error } = await supabase.from("projects")
-        .select("start_date, target_end_date").eq("id", projectId).single();
-      if (error || !project) return { error: "Could not load the project schedule. Please retry." };
-      const dates = projectScheduleDates(project.start_date, project.target_end_date);
-      fields.plannedStartDate ||= dates.start;
-      fields.plannedEndDate ||= dates.end;
+      const today = manilaToday();
+      fields.plannedStartDate ||= today;
+      fields.plannedEndDate ||= today;
     }
     if (fields.isMilestone && fields.plannedStartDate) fields.plannedEndDate = fields.plannedStartDate;
 

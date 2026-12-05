@@ -19,6 +19,7 @@ export function ConfirmDialog({
   pendingLabel = "Deleting...",
   pending = false,
   error,
+  className,
   onConfirm,
   onCancel,
 }: {
@@ -29,11 +30,12 @@ export function ConfirmDialog({
   pendingLabel?: string;
   pending?: boolean;
   error?: string | null;
+  className?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
-    <Modal open={open} onClose={onCancel} title={title} variant="centered" size="small">
+    <Modal open={open} onClose={onCancel} title={title} variant="centered" size="small" className={className}>
       <div className="flex flex-col gap-5">
         <p className="text-sm text-zinc-600">{message}</p>
         {error && (

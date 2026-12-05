@@ -1,7 +1,7 @@
 "use client";
 
 import { ProjectAccessProvider, ProjectWriteButton, ProjectWriteInput, ProjectWriteSelect, useProjectCanEdit } from "@/components/projects/project-access-context";
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { startTransition, useOptimistic, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Gantt, ViewMode, type Task as GanttTask } from "gantt-task-react";
@@ -85,7 +85,6 @@ import {
   resetGanttHistory,
 } from "@/lib/cost-estimate/undo-redo-actions";
 import type { CostCategory, CostTask, TaskPriority } from "@/lib/cost-estimate/data";
-import { projectScheduleDates } from "@/lib/cost-estimate/schedule-dates";
 import type { ScheduleDateChange } from "@/lib/cost-estimate/schedule-dates";
 import { moveSelectedSchedules } from "@/lib/cost-estimate/schedule-actions";
 import { linkedScheduleChanges, scheduleContext } from "@/lib/cost-estimate/linked-schedules";
@@ -835,8 +834,8 @@ export function GanttChartView({
   workerAssignments,
   memberGroups,
   defaultWorkerIds = [],
-  taskWorkerAssignments,
-  categoryWorkerAssignments,
+  taskWorkerAssignments: savedTaskWorkers,
+  categoryWorkerAssignments: savedCategoryWorkers,
   taskProgressToday,
   categoryProgressToday,
   overrideHistory,
@@ -1217,8 +1216,7 @@ export function GanttChartView({
   const [progressModal, setProgressModal] = useState<ProgressModalTarget | null>(null);
   const [equipmentTarget, setEquipmentTarget] = useState<{ key: string; name: string } | null>(null);
   const [projectInsightsOpen, setProjectInsightsOpen] = useState(false);
-  const [equipmentSaving, setEquipmentSaving] = useState(false);
-  const [equipmentTracking, setEquipmentTracking] = useState<EquipmentTracking | null>(initialEquipmentTracking);
+  const [savedEquipmentTracking, setEquipmentTracking] = useState<EquipmentTracking | null>(initialEquipmentTracking);
   const [prevInitialEquipmentTracking, setPrevInitialEquipmentTracking] = useState(initialEquipmentTracking);
   if (initialEquipmentTracking !== prevInitialEquipmentTracking) {
     setPrevInitialEquipmentTracking(initialEquipmentTracking);
@@ -1232,6 +1230,44 @@ export function GanttChartView({
     }).catch(() => { /* The assignment panel shows a retryable load error. */ });
     return () => { active = false; };
   }, [projectId, initialEquipmentTracking]);
+
+  const replaceEquipmentPlans = (state: EquipmentTracking | null, update: { key: string; plans: EquipmentTracking["plans"] }) =>
+    state && { ...state, plans: [...state.plans.filter(plan => plan.itemKey !== update.key), ...update.plans] };
+  const [equipmentTracking, previewEquipmentPlans] = useOptimistic(savedEquipmentTracking, replaceEquipmentPlans);
+  const [taskWorkerAssignments, previewTaskWorkers] = useOptimistic(savedTaskWorkers,
+    (state, update: { id: number; workers: number[] }) => ({ ...state, [update.id]: update.workers }));
+  const [categoryWorkerAssignments, previewCategoryWorkers] = useOptimistic(savedCategoryWorkers,
+    (state, update: { id: number; workers: number[] }) => ({ ...state, [update.id]: update.workers }));
+  const savingAssignments = useRef(new Set<string>());
+  const [assignmentError, setAssignmentError] = useState<string | null>(null);
+
+  function saveAssignment(key: string, preview: () => void, save: () => Promise<{ error?: string }>,
+    onConfirmed?: () => void) {
+    if (savingAssignments.current.has(key)) return;
+    savingAssignments.current.add(key);
+    setAssignmentError(null);
+    startTransition(async () => {
+      preview();
+      try {
+        const result = await save();
+        if (result.error) setAssignmentError(result.error);
+        else onConfirmed?.();
+      } catch {
+        setAssignmentError("Could not save assignments. Please try again.");
+      } finally {
+        savingAssignments.current.delete(key);
+      }
+    });
+  }
+
+  async function saveWorkers(kind: "task" | "category", id: number, workerIds: number[]) {
+    setAssignWorkersModal(null);
+    const preview = kind === "task" ? previewTaskWorkers : previewCategoryWorkers;
+    const save = kind === "task" ? setTaskWorkers : setCategoryWorkers;
+    saveAssignment(`workers:${kind}-${id}`, () => preview({ id, workers: [...defaultWorkerIds, ...workerIds] }),
+      () => save(id, projectId, workerIds));
+    return {};
+  }
 
   // A notification (?progress=task-12 or category-5) opens the saved record
   // read-only, with the notification's log date selected. Compared with
@@ -2827,10 +2863,10 @@ export function GanttChartView({
     if (changes.length === 0) return Promise.resolve(true);
     setBarGroupError(null);
     const requested = changes;
-    function restoreRequestedPreview() {
+    function restoreRequestedPreview(discard = false) {
       const tasks = new Map<number, ScheduleOverride | null>(), categories = new Map<number, ScheduleOverride | null>();
       for (const change of requested) (change.kind === "category" ? categories : tasks).set(change.id,
-        change.previousStart && change.previousEnd ? { start: change.previousStart, end: change.previousEnd } : null);
+        !discard && change.previousStart && change.previousEnd ? { start: change.previousStart, end: change.previousEnd } : null);
       updateScheduleOverrides(tasks); updateCategoryScheduleOverrides(categories);
     }
     try {
@@ -2841,9 +2877,12 @@ export function GanttChartView({
       }
       changes = linkedScheduleChanges(context, changes);
     } catch (error) {
-      restoreRequestedPreview();
+      const message = error instanceof Error ? error.message : "Could not reschedule linked tasks.";
+      const staleSchedule = /schedule changed/i.test(message);
+      restoreRequestedPreview(staleSchedule);
+      if (staleSchedule) refreshAfterSaves();
       onPreview?.([]);
-      setBarGroupError(error instanceof Error ? error.message : "Could not reschedule linked tasks.");
+      setBarGroupError(message);
       return Promise.resolve(false);
     }
     onPreview?.(changes);
@@ -2876,16 +2915,17 @@ export function GanttChartView({
         groupDragCleanup.current?.();
         const tasks = new Map<number, ScheduleOverride | null>();
         const categories = new Map<number, ScheduleOverride | null>();
+        const staleSchedule = /schedule changed/i.test(message);
         for (const position of positions) {
-          const dates = position.start !== null && position.end !== null ? { start: position.start, end: position.end } : null;
+          const dates = !staleSchedule && position.start !== null && position.end !== null ? { start: position.start, end: position.end } : null;
           (position.kind === "category" ? categories : tasks).set(position.id, dates);
         }
         updateScheduleOverrides(tasks);
         updateCategoryScheduleOverrides(categories);
-        setBarGroupError(message);
+        setBarGroupError(staleSchedule ? "The saved schedule changed. Reloading the latest dates. Try the edit again once they appear." : message);
       },
       onIdle: refreshAfterSaves,
-    });
+    }, requested);
   }
 
   function handleBarSelectionMouseDown(event: React.MouseEvent<HTMLDivElement>) {
@@ -3369,12 +3409,12 @@ export function GanttChartView({
     if (!canEdit) return;
     setScheduleError(null);
     const tempId = --creationSequence.current;
-    const dates = projectScheduleDates(projectStartDate, projectEndDate);
+    const today = manilaToday();
     const category: CostCategory = {
       id: tempId, name: "New Task", weight: 0, tasks: [],
       materialDirectQuantity: 0, materialDirectUnit: null, materialUnitCost: 0,
       materialDirectAmountOverride: null, categoryMaterialEstimate: 0, materialAssignments: [],
-      plannedStartDate: dates.start, plannedEndDate: dates.end, priority: "medium", isMilestone: false,
+      plannedStartDate: today, plannedEndDate: today, priority: "medium", isMilestone: false,
       categoryLaborEstimate: 0, categoryEquipmentEstimate: 0, categoryOtherEstimate: 0,
       estimatedQuantity: 0, unit: null, percentComplete: 0, costsToDate: { ...ZERO_COSTS },
     };
@@ -3402,13 +3442,13 @@ export function GanttChartView({
       const next = new Set(previous); next.delete(phaseRowId(categoryId)); return next;
     });
     const tempId = --creationSequence.current;
-    const dates = projectScheduleDates(projectStartDate, projectEndDate);
+    const today = manilaToday();
     const task: CostTask = {
       id: tempId, categoryId, name: "New Task", estimatedQuantity: 0, unit: null,
       laborEstimate: 0, materialEstimate: 0, materialDirectQuantity: 0, materialDirectUnit: null,
       materialUnitCost: 0, materialDirectAmountOverride: null, equipmentEstimate: 0,
       otherCostEstimate: 0, otherCostItems: [], totalEstimateCost: 0, weight: 0,
-      plannedStartDate: dates.start, plannedEndDate: dates.end, predecessorTaskId: null,
+      plannedStartDate: today, plannedEndDate: today, predecessorTaskId: null,
       isMilestone: false, priority: "medium", percentComplete: 0,
       costsToDate: { ...ZERO_COSTS }, materialAssignments: [],
     };
@@ -4478,7 +4518,7 @@ export function GanttChartView({
                     return (
                       <ProjectWriteButton
                         type="button"
-                        disabled={savedRowId < 0}
+                        disabled={savedRowId < 0 || savingAssignments.current.has(`workers:category-${category.id}`)}
                         onClick={() =>
                           setAssignWorkersModal({
                             kind: "category",
@@ -4505,7 +4545,7 @@ export function GanttChartView({
                     return (
                       <ProjectWriteButton
                         type="button"
-                        disabled={savedRowId < 0}
+                        disabled={savedRowId < 0 || savingAssignments.current.has(`workers:task-${task.id}`)}
                         onClick={() =>
                           setAssignWorkersModal({
                             kind: "task",
@@ -4533,7 +4573,7 @@ export function GanttChartView({
                   const key = task ? `task-${task.id}` : `category-${category!.id}`;
                   const name = task ? task.name : category!.name;
                   const planned = equipmentTracking?.plans.filter((p) => p.itemKey === key) ?? [];
-                  return <ProjectWriteButton type="button" disabled={savedRowId < 0} onClick={() => setEquipmentTarget({ key, name })}
+                  return <ProjectWriteButton type="button" disabled={savedRowId < 0 || savingAssignments.current.has(`equipment:${key}`)} onClick={() => setEquipmentTarget({ key, name })}
                     title={planned.map((p) => `${p.name} (${p.assetTag})`).join(", ") || "Assign tools & equipment"}
                     className="h-full w-full cursor-pointer truncate px-2 text-left text-zinc-600 hover:bg-zinc-900 hover:text-white">
                     {planned.length ? `${planned[0].name}${planned.length > 1 ? ` +${planned.length - 1}` : ""}` : "Assign"}
@@ -4980,6 +5020,7 @@ export function GanttChartView({
           controlsContainer={baselineControlsElement}
           viewedBaseline={savedBaseline} onViewBaseline={baseline => { cancelBarClick(); setViewedBaseline(baseline); setScheduleView("gantt"); }}
           canSave={canRecordProgress} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending} />
+        {assignmentError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{assignmentError}</p>}
         {barGroupError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{barGroupError}</p>}
         {/* Always the real chart, even with zero phases yet — a plain
             "add your first phase" placeholder here used to replace the
@@ -5391,7 +5432,7 @@ export function GanttChartView({
               taskWorkerAssignments[assignWorkersModal.taskId] ?? []
             }
             onSave={(workerIds) =>
-              setTaskWorkers(assignWorkersModal.taskId, projectId, workerIds)
+              saveWorkers("task", assignWorkersModal.taskId, workerIds)
             }
             onClose={() => setAssignWorkersModal(null)}
           />
@@ -5410,19 +5451,20 @@ export function GanttChartView({
               categoryWorkerAssignments[assignWorkersModal.categoryId] ?? []
             }
             onSave={(workerIds) =>
-              setCategoryWorkers(
-                assignWorkersModal.categoryId,
-                projectId,
-                workerIds
-              )
+              saveWorkers("category", assignWorkersModal.categoryId, workerIds)
             }
             onClose={() => setAssignWorkersModal(null)}
           />
         )}
       </Modal>
 
-      <Modal open={equipmentTarget !== null} onClose={() => { if (!equipmentSaving) setEquipmentTarget(null); }} title={equipmentTarget ? `Assign Equipment — ${equipmentTarget.name}` : "Assign Equipment"}>
-        {equipmentTarget && <EquipmentTrackingPanel key={equipmentTarget.key} projectId={projectId} itemKey={equipmentTarget.key} initialData={equipmentTracking} onChange={setEquipmentTracking} onClose={() => setEquipmentTarget(null)} onPendingChange={setEquipmentSaving} />}
+      <Modal open={equipmentTarget !== null} onClose={() => setEquipmentTarget(null)} title={equipmentTarget ? `Assign Equipment — ${equipmentTarget.name}` : "Assign Equipment"}>
+        {equipmentTarget && <EquipmentTrackingPanel key={equipmentTarget.key} projectId={projectId} itemKey={equipmentTarget.key} initialData={equipmentTracking} onClose={() => setEquipmentTarget(null)} onSubmit={(plans, save) => {
+          const update = { key: equipmentTarget.key, plans };
+          setEquipmentTarget(null);
+          saveAssignment(`equipment:${update.key}`, () => previewEquipmentPlans(update), save,
+            () => setEquipmentTracking(current => replaceEquipmentPlans(current, update)));
+        }} />}
       </Modal>
       </ProjectAccessProvider>
       <ProgressTrackingModal

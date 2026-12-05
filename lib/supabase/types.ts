@@ -1767,6 +1767,10 @@ export interface Database {
         Args: { p_profile_id: string; p_changes: unknown };
         Returns: undefined;
       };
+      save_work_item_workers: {
+        Args: { p_project_id: number; p_kind: string; p_item_id: number; p_worker_ids: number[] };
+        Returns: undefined;
+      };
       save_equipment_task_plans: {
         Args: { p_project_id: number; p_item_key: string; p_selected: number[]; p_previous: number[] };
         Returns: undefined;
@@ -1783,6 +1787,7 @@ export interface Database {
         Args: Record<string, never>;
         Returns: { equipmentId: number; projectId: number; projectName: string; itemKey: string;
           taskName: string; kind: "planned"; startDate: string | null; endDate: string | null;
+          actualStartDate?: string | null; actualFinishDate?: string | null;
           canViewProject: boolean; useStatus: "ongoing" | "upcoming" | "planned" | "completed" }[];
       };
       equipment_tracking_data: {
@@ -1867,6 +1872,11 @@ export interface Database {
           project_name: string;
           hours: number;
         }[];
+      };
+      skilled_worker_assignment_progress: {
+        Args: Record<string, never>;
+        Returns: { worker_id: number; project_id: number; item_key: string; start_date: string | null; end_date: string | null;
+          actual_start: string | null; use_status: "ongoing" | "upcoming" | "planned" | "completed"; can_view_project: boolean }[];
       };
       team_assignments: {
         Args: Record<string, never>;

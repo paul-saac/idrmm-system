@@ -27,9 +27,9 @@ export default async function AdminLayout({
         user: { name, email: profile.email, roleLabel: roleLabel(profile.role) },
       }}
     >
-      <div className="flex h-dvh overflow-hidden bg-zinc-50">
+      <div data-portal-shell className="flex h-dvh overflow-hidden bg-zinc-50">
         <PortalSidebar basePath="/admin" />
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden"><MaintenanceNotice />{children}</div>
+        <div data-portal-content className="flex min-w-0 flex-1 flex-col overflow-hidden"><MaintenanceNotice />{children}</div>
       </div>
     </PortalProvider>
   );

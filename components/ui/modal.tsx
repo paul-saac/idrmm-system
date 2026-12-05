@@ -379,7 +379,7 @@ export function Modal({
         </div>
         {/* Grows to fit its content; only scrolls once the dialog would
             otherwise run off the top/bottom of the viewport. */}
-        <div className={bare ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto px-6 py-5"}>
+        <div data-modal-body className={bare ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto px-6 py-5"}>
           <HeaderSlotContext.Provider value={headerSlot}>
             <HeaderActionsSlotContext.Provider value={headerActionsSlot}>
               <FooterSlotContext.Provider value={footerSlot}>

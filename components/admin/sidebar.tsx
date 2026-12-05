@@ -46,80 +46,75 @@ export function PortalSidebar({ basePath }: { basePath: PortalBasePath }) {
     for (const item of navItems) router.prefetch(`${basePath}${item.path}`);
   }, [basePath, navItems, router]);
 
+  function renderLinks(mobile: boolean) {
+    return navItems.map(({ path, label, icon: Icon }) => {
+      const href = `${basePath}${path}`;
+      const active = path === "" ? pathname === basePath : pathname.startsWith(href);
+
+      return (
+        <Link
+          key={href}
+          href={href}
+          prefetch
+          aria-current={active ? "page" : undefined}
+          title={!mobile && collapsed ? label : undefined}
+          className={`flex items-center rounded-md text-sm transition ${
+            mobile ? "" : collapsed ? "justify-center gap-3 px-0 py-2" : "gap-3 px-3 py-2"
+          } ${
+            active
+              ? "bg-white/10 font-semibold text-white"
+              : "font-medium text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+          }`}
+        >
+          <Icon className="size-4 shrink-0" strokeWidth={active ? 2.5 : 2} />
+          <span className={`overflow-hidden whitespace-nowrap ${
+            mobile ? "" : `transition-all duration-300 ease-in-out ${collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`
+          }`}>
+            {label}
+          </span>
+        </Link>
+      );
+    });
+  }
+
   return (
-    // A normal flex item (not absolutely positioned) — its width
-    // change pushes/reflows the main content area's flex-1 sibling
-    // rather than floating over it. An overlay approach was tried first
-    // but hid real page content underneath the expanded panel while
-    // hovering, which is worse than a reflow on a dense dashboard like
-    // this one's project detail page.
-    //
-    // bg-zinc-900 — the app's own warm #3B3939 "black" (see globals.css's
-    // own --color-zinc-900 override), same token the project header and
-    // every other "black" surface already use. The sidebar used to
-    // deliberately keep Tailwind's original cold near-black (#222225)
-    // instead, per an earlier explicit choice — now aligned per a later
-    // explicit request instead.
-    <aside
-      data-portal-navigation
-      onMouseEnter={() => setCollapsed(false)}
-      onMouseLeave={() => setCollapsed(true)}
-      // border-black/20 — its own black a shade darker along the edge, so
-      // it stays apart from the content even beside a dark header (the
-      // project page's) of the very same black.
-      className={`flex h-full shrink-0 flex-col border-r-2 border-black/20 bg-zinc-900 transition-[width] duration-300 ease-in-out ${
-        collapsed ? "w-20" : "w-64"
-      }`}
-    >
-      {/* The company's own name — who's signed in lives in the page
-          header's profile menu now; same serif as the login page. The
-          whole row folds away (height, padding, border) along with the
-          sidebar's own width, so the nav slides up into its space while
-          collapsed and back down once hovered. */}
-      <div
-        className={`flex items-center overflow-hidden border-b px-5 transition-all duration-300 ease-in-out ${
-          collapsed
-            ? "max-h-0 border-transparent py-0 opacity-0"
-            : "max-h-24 border-white/10 py-5 opacity-100"
+    <>
+      {/* The desktop sidebar stays in flow so expanding it keeps the page content visible. */}
+      <aside
+        data-portal-navigation
+        onMouseEnter={() => setCollapsed(false)}
+        onMouseLeave={() => setCollapsed(true)}
+        // border-black/20 — its own black a shade darker along the edge, so
+        // it stays apart from the content even beside a dark header (the
+        // project page's) of the very same black.
+        className={`flex h-full shrink-0 flex-col border-r-2 border-black/20 bg-zinc-900 transition-[width] duration-300 ease-in-out ${
+          collapsed ? "w-20" : "w-64"
         }`}
       >
-        <p className="flex h-9 min-w-0 items-center truncate font-serif text-xl whitespace-nowrap text-white">
-          IDR M&amp;M
-        </p>
-      </div>
+        {/* The company's own name — who's signed in lives in the page
+            header's profile menu now; same serif as the login page. The
+            whole row folds away (height, padding, border) along with the
+            sidebar's own width, so the nav slides up into its space while
+            collapsed and back down once hovered. */}
+        <div
+          className={`flex items-center overflow-hidden border-b px-5 transition-all duration-300 ease-in-out ${
+            collapsed
+              ? "max-h-0 border-transparent py-0 opacity-0"
+              : "max-h-24 border-white/10 py-5 opacity-100"
+          }`}
+        >
+          <p className="flex h-9 min-w-0 items-center truncate font-serif text-xl whitespace-nowrap text-white">
+            IDR M&amp;M
+          </p>
+        </div>
 
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-3">
-        {navItems.map(({ path, label, icon: Icon }) => {
-          const href = `${basePath}${path}`;
-          const active =
-            path === "" ? pathname === basePath : pathname.startsWith(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              prefetch
-              aria-current={active ? "page" : undefined}
-              title={collapsed ? label : undefined}
-              className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm transition ${
-                collapsed ? "justify-center px-0" : ""
-              } ${
-                active
-                  ? "bg-white/10 font-semibold text-white"
-                  : "font-medium text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-              }`}
-            >
-              <Icon className="size-4 shrink-0" strokeWidth={active ? 2.5 : 2} />
-              <span
-                className={`overflow-hidden whitespace-nowrap transition-all duration-300 ease-in-out ${
-                  collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"
-                }`}
-              >
-                {label}
-              </span>
-            </Link>
-          );
-        })}
+        <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-3">
+          {renderLinks(false)}
+        </nav>
+      </aside>
+      <nav data-portal-mobile-navigation aria-label="Main navigation" className="hidden bg-zinc-900">
+        {renderLinks(true)}
       </nav>
-    </aside>
+    </>
   );
 }

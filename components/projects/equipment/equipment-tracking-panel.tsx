@@ -3,11 +3,11 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, TriangleAlert, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { loadEquipmentTracking, saveEquipmentPlans } from "@/lib/equipment/tracking-actions";
-import { Modal, ModalFooter } from "@/components/ui/modal";
+import { ModalFooter } from "@/components/ui/modal";
 import { EquipmentConflictDialog } from "@/components/inventory/equipment-conflict-dialog";
-import type { EquipmentBookingWarning, EquipmentConflict, EquipmentTracking } from "@/lib/equipment/tracking-types";
+import type { EquipmentConflict, EquipmentTracking } from "@/lib/equipment/tracking-types";
 
 const button = "cursor-pointer rounded border border-zinc-200 px-3 py-2 text-sm hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -16,14 +16,14 @@ const EMPTY_EQUIPMENT_TRACKING: EquipmentTracking = {
   plans: [],
 };
 
-export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, initialData, onChange, onClose, onPendingChange }: {
+export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, initialData, onChange, onClose, onSubmit }: {
   projectId: number;
   itemKey: string;
   readOnly?: boolean;
   initialData?: EquipmentTracking | null;
   onChange?: (data: EquipmentTracking) => void;
   onClose?: () => void;
-  onPendingChange?: (pending: boolean) => void;
+  onSubmit?: (plans: EquipmentTracking["plans"], save: () => ReturnType<typeof saveEquipmentPlans>) => void;
 }) {
   const router = useRouter();
   const [data, setData] = useState<EquipmentTracking>(() => initialData ?? EMPTY_EQUIPMENT_TRACKING);
@@ -33,7 +33,7 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
     if (initialData) setData(initialData);
   }
   const [conflict, setConflict] = useState<EquipmentConflict | null>(null);
-  const [warnings, setWarnings] = useState<EquipmentBookingWarning[]>([]);
+
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [search, setSearch] = useState("");
@@ -55,46 +55,34 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
   function togglePlan(id: number) {
     setDraftIds(selectedIds.includes(id) ? selectedIds.filter((value) => value !== id) : [...selectedIds, id]);
   }
-  async function savePlans(availabilityChecked = false) {
+  async function savePlans() {
     if (!data || !itemKey || pending) return;
-    setWarnings([]);
-    setPending(true); onPendingChange?.(true); setError(undefined);
+
+    const nextPlans = selectedIds.map((id) => {
+      const asset = data.equipment.find((e) => e.id === id) ?? plans.find((p) => p.equipmentId === id)!;
+      return { itemKey, equipmentId: id, name: asset.name, assetTag: asset.assetTag };
+    });
+    const save = () => saveEquipmentPlans(projectId, itemKey, selectedIds, plans.map((p) => p.equipmentId));
+    if (onSubmit) { onSubmit(nextPlans, save); return; }
+
+    setPending(true); setError(undefined);
     try {
-      const result = await saveEquipmentPlans(projectId, itemKey, selectedIds, plans.map((p) => p.equipmentId), availabilityChecked);
-      if (result.warnings?.length) { setWarnings(result.warnings); return; }
+      const result = await save();
+
       if (result.error) { setError(result.conflict ? undefined : result.error); setConflict(result.conflict ?? null); return; }
       const next: EquipmentTracking = { ...data, plans: [
         ...data.plans.filter((p) => p.itemKey !== itemKey),
-        ...selectedIds.map((id) => {
-          const asset = data.equipment.find((e) => e.id === id) ?? plans.find((p) => p.equipmentId === id)!;
-          return { itemKey, equipmentId: id, name: asset.name, assetTag: asset.assetTag };
-        }),
+        ...nextPlans,
       ] };
       setData(next); setDraftIds(null); onChange?.(next);
       router.refresh(); onClose?.();
     } catch { setError("Could not confirm the save. Your selections are still here; retry safely."); }
-    finally { setPending(false); onPendingChange?.(false); }
+    finally { setPending(false); }
   }
   return <section className="flex flex-col gap-4">
     <EquipmentConflictDialog conflict={conflict} onClose={() => setConflict(null)} />
-    <Modal open={warnings.length > 0} onClose={() => setWarnings([])} title="Confirm equipment availability" variant="centered" size="small">
-      <div className="flex gap-2 text-sm text-amber-800">
-        <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        <p>These bookings have ended, but the work is still ongoing. Check that the equipment is free for your selected dates.</p>
-      </div>
-      <ul className="mt-3 divide-y divide-zinc-200 border-y border-zinc-200 text-sm">
-        {warnings.map(({ equipment, task, project }, index) => <li key={index} className="py-2">
-          <p className="font-medium">{equipment}</p>
-          <p className="text-xs text-zinc-500">{project ? `${project} › ` : ""}{task}</p>
-        </li>)}
-      </ul>
-      <ModalFooter>
-        <button type="button" className={button} onClick={() => setWarnings([])}>Cancel</button>
-        <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white" onClick={() => savePlans(true)}>Equipment is available</button>
-      </ModalFooter>
-    </Modal>
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      <p className="text-sm text-zinc-500">Assign company tools and equipment to this task. Overlapping assignments cannot be saved.</p>
+      <p className="text-sm text-zinc-500">Assign company tools and equipment to this task.</p>
       <div className="relative">
         <Search
           aria-hidden

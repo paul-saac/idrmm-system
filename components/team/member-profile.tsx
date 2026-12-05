@@ -1,9 +1,8 @@
 "use client";
 
-import { EmptyState } from "@/components/ui/empty-state";
+import { AssignmentSection } from "@/components/projects/assignment-section";
 import { AvailabilityBadge, tracksAvailability } from "@/components/team/availability";
 import { WEEKDAY_LABELS, formatHours } from "@/lib/workers/schedule";
-import { toIsoDate } from "@/lib/task-progress/calculate";
 import type { LinkableAccount, Worker, WorkerAssignment } from "@/lib/workers/data";
 import { categoryLabel } from "@/lib/workers/presets";
 
@@ -15,36 +14,21 @@ function formatDate(iso: string, withYear = false) {
   });
 }
 
-function dateRange(assignment: WorkerAssignment) {
-  const { startDate, endDate } = assignment;
-  if (!startDate && !endDate) return "—";
-  return `${startDate ? formatDate(startDate) : "—"} – ${endDate ? formatDate(endDate) : "—"}`;
+export function SkilledWorkerAssignments({ assignments, basePath, className }: {
+  assignments: WorkerAssignment[];
+  basePath: string;
+  className?: string;
+}) {
+  return <AssignmentSection basePath={basePath} className={className} taskAssignments={assignments.map(assignment => ({
+    ...assignment, itemKey: `${assignment.kind}-${assignment.itemId}`, taskName: assignment.itemName,
+  }))} />;
 }
 
-type Status = "ongoing" | "upcoming" | "ended";
-
-const STATUS: Record<Status, { label: string; className: string }> = {
-  ongoing: { label: "Ongoing", className: "text-amber-700" },
-  upcoming: { label: "Upcoming", className: "text-sky-700" },
-  ended: { label: "Ended", className: "text-zinc-400" },
-};
-
-function statusOf(assignment: WorkerAssignment, today: string): Status {
-  if (!assignment.open) return "ended";
-  if (assignment.startDate && assignment.startDate > today) return "upcoming";
-  return "ongoing";
-}
-
-/**
- * One Team member's profile — their details, then every task or phase
- * they're on or have been on (any project): open ones first by start
- * date, then ended ones latest first. Edit swaps the same panel to the
- * member's form (see TeamBrowser).
- */
 export function MemberProfile({
   member,
   linkedAccount,
   assignments,
+  basePath,
   groups = [],
   hoursWorked = [],
   onEdit,
@@ -53,6 +37,7 @@ export function MemberProfile({
   /** Their own login account, when linked. */
   linkedAccount: LinkableAccount | null;
   assignments: WorkerAssignment[];
+  basePath: string;
   /** Names of the groups (crews) they're in. */
   groups?: string[];
   /** Their recorded attendance, per project. */
@@ -60,12 +45,6 @@ export function MemberProfile({
   /** Left out where members can only be viewed (a project manager's Team). */
   onEdit?: () => void;
 }) {
-  const open = assignments
-    .filter((a) => a.open)
-    .sort((a, b) => (a.startDate ?? "").localeCompare(b.startDate ?? ""));
-  const ended = assignments
-    .filter((a) => !a.open)
-    .sort((a, b) => (b.endDate ?? "").localeCompare(a.endDate ?? ""));
 
   return (
     <div className="flex flex-col gap-6">
@@ -158,7 +137,7 @@ export function MemberProfile({
             <>
               <dt className="text-zinc-500">Availability</dt>
               <dd>
-                <AvailabilityBadge assigned={open.length > 0} />
+                <AvailabilityBadge assigned={assignments.some(assignment => assignment.open)} />
               </dd>
             </>
           )}
@@ -174,58 +153,9 @@ export function MemberProfile({
         )}
       </div>
 
-      {tracksAvailability(member) && <section className="flex flex-col gap-2">
-        <h3 className="text-sm font-semibold text-zinc-900">Assignments</h3>
-        {open.length + ended.length === 0 ? (
-          <EmptyState compact className="text-sm text-zinc-400">No assignments yet.</EmptyState>
-        ) : (
-          <AssignmentsTable assignments={[...open, ...ended]} />
-        )}
-      </section>}
-    </div>
-  );
-}
-
-/**
- * Assignments in full, one row each, in the order given: what it is, its
- * project, its dates, and whether it's ongoing, upcoming or ended — to
- * read, not to click. Also under a member's form (TeamBrowser), for what
- * they're on right now.
- */
-export function AssignmentsTable({ assignments }: { assignments: WorkerAssignment[] }) {
-  const today = toIsoDate(new Date());
-
-  return (
-    <div className="overflow-hidden rounded-md border border-zinc-200">
-      <table className="w-full text-left text-sm">
-        <thead className="bg-zinc-50 text-xs font-medium text-zinc-500">
-          <tr>
-            <th className="px-4 py-2.5">Assignment</th>
-            <th className="px-4 py-2.5">Project</th>
-            <th className="px-4 py-2.5">Dates</th>
-            <th className="px-4 py-2.5 text-right">Status</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-100">
-          {assignments.map((assignment) => {
-            const status = STATUS[statusOf(assignment, today)];
-            return (
-              <tr key={`${assignment.kind}-${assignment.itemId}`}>
-                <td className="px-4 py-2.5 text-zinc-900">{assignment.itemName}</td>
-                <td className="px-4 py-2.5 text-zinc-600">{assignment.projectName}</td>
-                <td className="px-4 py-2.5 whitespace-nowrap text-zinc-600">
-                  {dateRange(assignment)}
-                </td>
-                <td
-                  className={`px-4 py-2.5 text-right text-xs font-medium whitespace-nowrap ${status.className}`}
-                >
-                  {status.label}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      {member.employmentType === "employee" && member.category === "skilled" && (
+        <SkilledWorkerAssignments assignments={assignments} basePath={basePath} />
+      )}
     </div>
   );
 }

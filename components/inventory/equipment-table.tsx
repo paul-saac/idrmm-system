@@ -1,12 +1,9 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { SelectAllCell, SelectCell, BLANK } from "@/components/ui/list-table";
-import {
-  deleteEquipment,
-  type EquipmentActionState,
-} from "@/lib/equipment/actions";
+import { RowMenu } from "@/components/projects/cost-estimate/estimate-row-menu";
 import type { EquipmentRow } from "@/lib/equipment/data";
 import { equipmentUseStatus } from "@/lib/equipment/usage-status";
 import { EquipmentUsageBadge } from "@/components/inventory/equipment-usage-badge";
@@ -14,68 +11,8 @@ import { EquipmentUsageBadge } from "@/components/inventory/equipment-usage-badg
 const TH = "px-4 py-3 font-medium";
 const TD = "px-4 py-3.5";
 
-/** Show current unfinished work, or the next planned allocation when idle. */
-function currentAssignments(equipment: EquipmentRow) {
-  if (equipment.status === "maintenance") return [];
-  const assignments = equipment.taskAssignments ?? [];
-  const ongoing = assignments.filter(task => task.useStatus === "ongoing");
-  if (ongoing.length) return ongoing;
-  return assignments.filter(task => task.useStatus === "upcoming" || task.useStatus === "planned")
-    .sort((a, b) => (a.startDate ?? "9999").localeCompare(b.startDate ?? "9999"))
-    .slice(0, 1);
-}
-
 function StatusBadge({ equipment }: { equipment: EquipmentRow }) {
   return <EquipmentUsageBadge status={equipmentUseStatus(equipment)} />;
-}
-
-/** A row action's own error, floating just under it. */
-function ActionError({ message }: { message: string }) {
-  return (
-    <span
-      role="alert"
-      className="absolute top-full right-0 z-10 mt-1 w-48 rounded-md border border-red-200 bg-white px-2 py-1 text-right text-xs font-normal text-red-600 shadow-sm"
-    >
-      {message}
-    </span>
-  );
-}
-
-const deleteInitialState: EquipmentActionState = {};
-
-function DeleteEquipmentButton({
-  equipmentId,
-  equipmentName,
-}: {
-  equipmentId: number;
-  equipmentName: string;
-}) {
-  const boundAction = deleteEquipment.bind(null, equipmentId);
-  const [state, formAction, pending] = useActionState(boundAction, deleteInitialState);
-
-  return (
-    <span className="relative inline-flex">
-      <form
-        action={formAction}
-        onSubmit={(e) => {
-          if (!window.confirm(`Delete "${equipmentName}"? This cannot be undone.`)) {
-            e.preventDefault();
-          }
-        }}
-      >
-        <button
-          type="submit"
-          disabled={pending}
-          title="Delete equipment"
-          aria-label={`Delete ${equipmentName}`}
-          className="cursor-pointer rounded p-1 text-zinc-400 transition hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Trash2 className="size-3.5" />
-        </button>
-      </form>
-      {state?.error && <ActionError message={state.error} />}
-    </span>
-  );
 }
 
 /**
@@ -94,8 +31,8 @@ export function EquipmentTable({
   /** Checked item ids. */
   selected: ReadonlySet<number>;
   onCheck: (ids: number[], checked: boolean) => void;
-  onEdit: (equipment: EquipmentRow) => void;
-  onDelete?: (equipment: EquipmentRow) => void;
+  onEdit: (equipment: EquipmentRow, startEditing?: boolean) => void;
+  onDelete: (equipment: EquipmentRow) => void;
   basePath?: string;
   readOnly?: boolean;
 }) {
@@ -148,7 +85,8 @@ export function EquipmentTable({
           </thead>
           <tbody className="divide-y divide-zinc-100">
             {sortedEquipment.map((item) => {
-              const assignments = currentAssignments(item);
+              const hasOngoingAssignment = item.status !== "maintenance"
+                && item.taskAssignments?.some((task) => task.useStatus === "ongoing");
               const checked = selected.has(item.id);
               return (
                 <tr
@@ -190,32 +128,16 @@ export function EquipmentTable({
                     <StatusBadge equipment={item} />
                   </td>
                   <td className={`${TD} text-zinc-600`}>
-                    {assignments.length ? <div className="space-y-2">
-                      {assignments.map(task => <div key={`${task.projectId}-${task.itemKey}`} className="flex items-center gap-2">
-                        <span className="min-w-0 truncate" title={`${task.projectName} > ${task.taskName}`}>{task.projectName}<ChevronRight aria-hidden="true" className="mx-1 inline-block size-3 align-middle text-zinc-400" />{" "}{task.taskName}</span>
-                        <span className="shrink-0"><EquipmentUsageBadge status={task.useStatus} /></span>
-                      </div>)}
-                    </div> : item.assignmentLoadError ? "Status unavailable" : BLANK}
+                    {hasOngoingAssignment ? <EquipmentUsageBadge status="ongoing" />
+                      : item.assignmentLoadError ? "Status unavailable" : BLANK}
                   </td>
                   {!readOnly && (
                     <td className={`${TD} text-right whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        {onDelete ? (
-                          <button
-                            type="button"
-                            onClick={() => onDelete(item)}
-                            title="Delete equipment"
-                            aria-label={`Delete ${item.name}`}
-                            className="cursor-pointer rounded p-1 text-zinc-400 transition hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        ) : (
-                          <DeleteEquipmentButton
-                            equipmentId={item.id}
-                            equipmentName={item.name}
-                          />
-                        )}
+                      <div className="flex justify-end">
+                        <RowMenu name={item.name} showIcons={false} actions={[
+                          { label: "Edit", run: () => onEdit(item, true) },
+                          { label: "Delete", destructive: true, run: () => onDelete(item) },
+                        ]} />
                       </div>
                     </td>
                   )}

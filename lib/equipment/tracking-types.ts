@@ -14,5 +14,3 @@ export type EquipmentConflict = {
   startDate: string | null;
   endDate: string | null;
 };
-
-export type EquipmentBookingWarning = { equipment: string; task: string; project: string | null };

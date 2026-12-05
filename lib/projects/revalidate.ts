@@ -11,6 +11,7 @@ export function revalidateProjectPaths(projectId: number, subPath = "") {
     revalidatePath(`${base}/projects/${projectId}${subPath}`);
     // Equipment task dates and completion badges are drawn from project records.
     revalidatePath(`${base}/inventory`);
+    revalidatePath(`${base}/team`);
   }
 }
 

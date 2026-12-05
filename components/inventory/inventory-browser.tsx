@@ -40,7 +40,7 @@ export function InventoryBrowser({
     | null
   >(null);
   const [formModal, setFormModal] = useState<
-    { mode: "add" } | { mode: "edit"; equipment: EquipmentRow } | null
+    { mode: "add" } | { mode: "edit"; equipment: EquipmentRow; startEditing?: boolean } | null
   >(null);
   const { basePath, isAdmin } = usePortal();
 
@@ -208,7 +208,7 @@ export function InventoryBrowser({
           equipment={filtered}
           selected={selected}
           onCheck={setChecked}
-          onEdit={(item) => setFormModal({ mode: "edit", equipment: item })}
+          onEdit={(item, startEditing) => setFormModal({ mode: "edit", equipment: item, startEditing })}
           onDelete={(item) => setDeleteTarget({ kind: "single", item })}
           basePath={basePath}
           readOnly={!isAdmin}
@@ -224,6 +224,7 @@ export function InventoryBrowser({
             {formModal && <EquipmentForm
               readOnly={!isAdmin}
               basePath={basePath}
+              startEditing={formModal.mode === "edit" && formModal.startEditing}
               // Reset local editing state when opening a different record.
               key={formModal?.mode === "edit" ? formModal.equipment.id : "add"}
               equipment={formModal?.mode === "edit" ? visibleEquipment.find(item => item.id === formModal.equipment.id) ?? formModal.equipment : undefined}

@@ -18,8 +18,9 @@ export function createScheduleMoveQueue(
   let generation = 0;
   let callbacks: Callbacks;
   const confirmed = new Map<string, SavedPosition>();
+  const savedInBatch = new Map<string, ScheduleDateChange>();
   return {
-    enqueue(changes: ScheduleDateChange[], nextCallbacks: Callbacks) {
+    enqueue(changes: ScheduleDateChange[], nextCallbacks: Callbacks, requested = changes) {
       if (changes.length === 0) return Promise.resolve();
       callbacks = nextCallbacks;
       const batch = generation;
@@ -32,11 +33,21 @@ export function createScheduleMoveQueue(
       const run = async () => {
         if (batch !== generation) return false;
         try {
-          const result = await save(changes);
+          // Send the original gesture. The server applies calendar and dependency
+          // adjustments once, using prior saves from this queue as the baseline.
+          const edits = requested.map(change => {
+            const saved = savedInBatch.get(`${change.kind}:${change.id}`);
+            return saved ? { ...change, previousStart: saved.start, previousEnd: saved.end } : change;
+          });
+          const result = await save(edits);
           if (result.error) throw new Error(result.error);
-          for (const change of result.changes ?? changes) confirmed.set(`${change.kind}:${change.id}`, { kind: change.kind, id: change.id, start: change.start, end: change.end });
+          for (const change of result.changes ?? changes) {
+            const key = `${change.kind}:${change.id}`;
+            savedInBatch.set(key, change);
+            confirmed.set(key, { kind: change.kind, id: change.id, start: change.start, end: change.end });
+          }
           // Do not paint an older response over a newer queued drag.
-          if (pending === 1 && result.changes) callbacks.onConfirmed?.(result.changes);
+          if (pending === 1 && result.changes) callbacks.onConfirmed?.([...savedInBatch.values()]);
           return true;
         } catch (error) {
           generation++;
@@ -46,7 +57,7 @@ export function createScheduleMoveQueue(
       };
       const operation = (schedule ? schedule(run) : tail.then(run)).finally(() => {
         pending--;
-        if (pending === 0) { confirmed.clear(); callbacks.onBusy(false); callbacks.onIdle(); }
+        if (pending === 0) { confirmed.clear(); savedInBatch.clear(); callbacks.onBusy(false); callbacks.onIdle(); }
       });
       // A failed callback must not leave future drag saves stuck behind a rejection.
       tail = operation.then(() => {}, () => {});

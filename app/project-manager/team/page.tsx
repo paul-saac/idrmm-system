@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Team" };
 export default async function ProjectManagerTeamPage() {
   const [members, assignments, groups, hoursWorked, accounts] = await Promise.all([
     listWorkers({ includeContactEmail: true }),
-    listAssignments(),
+    listAssignments({ includeSkilledProgress: true }),
     listMemberGroups(),
     listHoursWorked(),
     listAccountsByRole(["project_manager", "foreman"], { teamView: "field" }),

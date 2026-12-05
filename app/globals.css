@@ -977,27 +977,25 @@ dialog .empty-state-illustration {
     overscroll-behavior: none;
   }
 
-  :has(> [data-portal-navigation]) {
-    flex-direction: column;
+  [data-portal-shell] {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   }
-  [data-portal-navigation] {
-    order: 1;
-    width: 100%;
-    height: calc(64px + env(safe-area-inset-bottom, 0px));
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    border-right: 0;
+  [data-portal-navigation] { display: none; }
+  [data-portal-mobile-navigation] {
+    display: flex;
+    grid-row: 2;
+    min-width: 0;
+    min-height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--color-zinc-600);
-    transition: none;
-  }
-  [data-portal-navigation] > div { display: none; }
-  [data-portal-navigation] nav {
     flex-direction: row;
     gap: 2px;
-    padding: 4px;
     overflow-x: auto;
     overflow-y: hidden;
+    overscroll-behavior-x: contain;
   }
-  [data-portal-navigation] nav a {
+  [data-portal-mobile-navigation] a {
     flex: 1 0 44px;
     min-width: 0;
     min-height: 48px;
@@ -1006,25 +1004,24 @@ dialog .empty-state-illustration {
     gap: 4px;
     padding: 4px 2px;
   }
-  [data-portal-navigation] nav a svg { width: 18px; height: 18px; }
-  [data-portal-navigation] nav a span {
+  [data-portal-mobile-navigation] a svg { width: 18px; height: 18px; }
+  [data-portal-mobile-navigation] a span {
     max-width: 100%;
-    opacity: 1;
     font-size: 10px;
     line-height: 14px;
-    transition: none;
   }
-  [data-portal-navigation] + div {
+  [data-portal-content] {
+    grid-row: 1;
     min-height: 0;
     min-width: 0;
   }
-  [data-portal-navigation] + div > main,
-  [data-portal-navigation] + div > .project-workspace {
+  [data-portal-content] > main,
+  [data-portal-content] > .project-workspace {
     overflow-x: hidden;
     overscroll-behavior: none;
   }
-  [data-portal-navigation] + div > main { padding-inline: 16px; }
-  [data-portal-navigation] + div > .team-page {
+  [data-portal-content] > main { padding-inline: 16px; }
+  [data-portal-content] > .team-page {
     padding-inline: 0;
     overflow-y: auto;
   }
@@ -1098,7 +1095,8 @@ dialog .empty-state-illustration {
   .progress-log-workspace [data-progress-resource] > div > div:has(> input),
   .progress-log-workspace [data-progress-resource] > div > div.bg-zinc-100\/70 { min-height: 44px; }
 
-  .idrmm-modal.mobile-full-page {
+  .idrmm-modal.mobile-full-page,
+  .team-mobile-modal .idrmm-modal {
     inset: 0;
     width: 100%;
     max-width: none;
@@ -1107,6 +1105,15 @@ dialog .empty-state-illustration {
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+  .team-page:has(.team-mobile-modal[open]) {
+    overflow: hidden;
+  }
+  .idrmm-modal.team-mobile-modal,
+  .team-mobile-modal [data-modal-body] {
+    overflow-x: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-y;
   }
   :is(.daily-progress-modal, .mobile-full-page) > div > .modal-footer {
     gap: 8px;

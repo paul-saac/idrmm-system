@@ -8,7 +8,6 @@ import { requireProjectPlanningAccess } from "@/lib/auth/project-access";
 import { getSessionProfile } from "@/lib/auth/session";
 import { isMemberCategory, categoryForTitle } from "@/lib/workers/presets";
 import { isAdminRole } from "@/lib/auth/roles";
-import { listProjectManagementWorkerIds } from "@/lib/workers/data";
 
 export type WorkerActionState = {
   error?: string;
@@ -404,110 +403,31 @@ export async function deleteWorkers(workerIds: number[]): Promise<WorkerActionSt
  * check/uncheck clicks from the assign picker, and nothing else
  * references a task_worker_assignments row by its own id.
  */
-export async function setTaskWorkers(
-  taskId: number,
-  projectId: number,
-  workerIds: number[]
-): Promise<WorkerActionState> {
-  return safely(async () => {
-    const profile = await requireProjectPlanningAccess(projectId);
-    if (!profile) {
-      return { error: "You are not authorized to manage task assignments." };
-    }
-
-    const supabase = await createClient();
-
-    const { data: task } = await supabase.from("estimate_tasks").select("id").eq("id", taskId).eq("project_id", projectId).single();
-    if (!task) return { error: "Task not found in this project." };
-    const managementIds = new Set(await listProjectManagementWorkerIds(projectId));
-    // Leadership is derived from the project, never copied into each task.
-    workerIds = [...new Set(workerIds)].filter(id => !managementIds.has(id));
-
-    const { error: deleteError } = await supabase
-      .from("task_worker_assignments")
-      .delete()
-      .eq("task_id", taskId);
-
-    if (deleteError) {
-      logSupabaseError(
-        "[setTaskWorkers] Supabase delete failed",
-        deleteError
-      );
-      return { error: "Could not save assignment. Please try again." };
-    }
-
-    if (workerIds.length > 0) {
-      const { error: insertError } = await supabase
-        .from("task_worker_assignments")
-        .insert(workerIds.map((workerId) => ({ task_id: taskId, worker_id: workerId })));
-
-      if (insertError) {
-        logSupabaseError(
-          "[setTaskWorkers] Supabase insert failed",
-          insertError
-        );
-        return { error: "Could not save assignment. Please try again." };
-      }
-    }
-
-    revalidateProjectPaths(projectId);
-    revalidatePath("/admin/team");
-    return { success: true };
-  });
+export async function setTaskWorkers(taskId: number, projectId: number, workerIds: number[]): Promise<WorkerActionState> {
+  return saveWorkItemWorkers("task", taskId, projectId, workerIds);
 }
 
-/**
- * Same idea as setTaskWorkers above, one level up — a category's own
- * assigned workers (see CategoryWorkerAssignments's own doc comment).
- */
-export async function setCategoryWorkers(
-  categoryId: number,
-  projectId: number,
-  workerIds: number[]
-): Promise<WorkerActionState> {
+export async function setCategoryWorkers(categoryId: number, projectId: number, workerIds: number[]): Promise<WorkerActionState> {
+  return saveWorkItemWorkers("category", categoryId, projectId, workerIds);
+}
+
+async function saveWorkItemWorkers(kind: "task" | "category", id: number, projectId: number, workerIds: number[]): Promise<WorkerActionState> {
   return safely(async () => {
-    const profile = await requireProjectPlanningAccess(projectId);
-    if (!profile) {
+    if (!await requireProjectPlanningAccess(projectId)) {
       return { error: "You are not authorized to manage task assignments." };
+    }
+    if (!Array.isArray(workerIds) || workerIds.some(workerId => !Number.isSafeInteger(workerId) || workerId <= 0)) {
+      return { error: "Select valid workers." };
     }
 
     const supabase = await createClient();
+    const { error } = await supabase.rpc("save_work_item_workers", {
+      p_project_id: projectId, p_kind: kind, p_item_id: id, p_worker_ids: [...new Set(workerIds)],
+    });
 
-    const { data: category } = await supabase.from("estimate_categories").select("id").eq("id", categoryId).eq("project_id", projectId).single();
-    if (!category) return { error: "Phase not found in this project." };
-    const managementIds = new Set(await listProjectManagementWorkerIds(projectId));
-    workerIds = [...new Set(workerIds)].filter(id => !managementIds.has(id));
-
-    const { error: deleteError } = await supabase
-      .from("category_worker_assignments")
-      .delete()
-      .eq("category_id", categoryId);
-
-    if (deleteError) {
-      logSupabaseError(
-        "[setCategoryWorkers] Supabase delete failed",
-        deleteError
-      );
-      return { error: "Could not save assignment. Please try again." };
-    }
-
-    if (workerIds.length > 0) {
-      const { error: insertError } = await supabase
-        .from("category_worker_assignments")
-        .insert(
-          workerIds.map((workerId) => ({
-            category_id: categoryId,
-            worker_id: workerId,
-          }))
-        );
-
-      if (insertError) {
-        logSupabaseError(
-          "[setCategoryWorkers] Supabase insert failed",
-          insertError
-        );
-        return { error: "Could not save assignment. Please try again." };
-      }
+    if (error) {
+      logSupabaseError("[saveWorkItemWorkers] Supabase save failed", error);
+      return { error: ["42501", "22023", "55000"].includes(error.code) ? error.message : "Could not save assignments. Please try again." };
     }
 
     revalidateProjectPaths(projectId);

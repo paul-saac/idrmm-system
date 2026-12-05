@@ -10,7 +10,6 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const { createGanttOperationQueue } = compile(readFileSync(new URL('./gantt-operation-queue.ts', import.meta.url), 'utf8'));
 const { createGanttPreviewHistory } = compile(readFileSync(new URL('./gantt-preview-history.ts', import.meta.url), 'utf8'));
-const { projectScheduleDates } = compile(readFileSync(new URL('../../../lib/cost-estimate/schedule-dates.ts', import.meta.url), 'utf8'));
 const source = readFileSync(new URL('./gantt-chart-view.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('gantt-chart-view.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function find(predicate) {
@@ -32,6 +31,8 @@ function nameInput(kind, context) {
       setEditingTaskId = () => {}, setEditingCategoryId = () => {}, clientRowKey = (kind,id) => kind + ":" + id }) { return (${input}); }`);
   return render(context).props;
 }
+const dependencyModel = compile(readFileSync(new URL('../../../lib/cost-estimate/dependency-model.ts', import.meta.url), 'utf8'));
+
 function actualHandler(name, context) {
   const fn = find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
   const settle = ['handleAddPhase','handleAddSubtask'].includes(name)
@@ -42,7 +43,7 @@ function actualHandler(name, context) {
       phaseRowId, ZERO_COSTS, createCategory, createTask, pendingNameCreations, inlineNameDrafts,
       setCategoryNameOverride, setNameOverride, clearCategoryNameOverride, clearNameOverride,
       updateCategory, renameTask, queueEdit, previewHistory, creationSequence, clientRowKeys,
-      setHistoryPreview, setUndoRedoOverride, refreshAfterSaves, projectScheduleDates, projectStartDate, projectEndDate } = context;
+      setHistoryPreview, setUndoRedoOverride, refreshAfterSaves, manilaToday, rowPredecessors, withPredecessors } = context;
     ${settle}
     ${fn}
     return ${name};
@@ -63,7 +64,7 @@ function fixture() {
   const context = {
     canEdit: true, projectId: 7, categories: [], previewHistory,
     creationSequence: {current:0}, clientRowKeys: {current:new Map()},
-    projectScheduleDates, projectStartDate:'2026-10-01', projectEndDate:'2026-12-15',
+    manilaToday: () => '2026-12-06', ...dependencyModel,
     setHistoryPreview:setter('preview'), setUndoRedoOverride:setter('override'),
     queueEdit: (run,after) => { previewHistory.edit(after); return queue.run(run); },
     refreshAfterSaves: () => queue.whenIdle(() => refreshes.push(true)),
@@ -169,7 +170,7 @@ for (const kind of ['task','category']) {
     const before=rows();
     assert.equal(before.length,50); assert.equal(new Set(before.map(r=>r.id)).size,50);
     assert.ok(before.every(r=>r.id<0));
-    assert.ok(before.every(r=>r.plannedStartDate==='2026-10-01'&&r.plannedEndDate==='2026-10-04'));
+    assert.ok(before.every(r=>r.plannedStartDate==='2026-12-06'&&r.plannedEndDate==='2026-12-06'));
     assert.equal(f.state[kind==='task'?'editingTask':'editingPhase'],before.at(-1).id);
     await Promise.all(calls);
     assert.equal(rows().length,49);assert.ok(rows().every(r=>r.id>0));

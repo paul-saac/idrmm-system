@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
 
-export function RowMenu({ name, actions, disabled = false }: { name: string; disabled?: boolean; actions: { label: string; run: () => void; destructive?: boolean }[] }) {
+export function RowMenu({ name, actions, disabled = false, showIcons = true }: { name: string; disabled?: boolean; showIcons?: boolean; actions: { label: string; run: () => void; destructive?: boolean }[] }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -19,7 +19,7 @@ export function RowMenu({ name, actions, disabled = false }: { name: string; dis
       className="fixed m-0 w-43 overflow-hidden rounded border border-zinc-200 bg-white p-0 text-xs text-zinc-700 shadow-md">
       {actions.map(action => <button key={action.label} type="button" disabled={disabled} role="menuitem" onClick={() => { menu.current?.hidePopover(); action.run(); }}
         className={`flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left hover:bg-zinc-100 ${action.destructive ? "text-red-600" : "text-zinc-700"}`}>
-        {action.destructive ? <Trash2 aria-hidden className="size-3.5" /> : <Plus aria-hidden className="size-3.5" />}{action.label}
+        {showIcons && (action.destructive ? <Trash2 aria-hidden className="size-3.5" /> : <Plus aria-hidden className="size-3.5" />)}{action.label}
       </button>)}
     </div>
   </>;

@@ -98,7 +98,7 @@ export function GroupsPanel({
             <Plus className="size-4" />
           </button>}
         </div>
-        <div className="flex min-h-0 flex-1 gap-3 px-3 py-3 max-sm:snap-x max-sm:snap-mandatory max-sm:scroll-px-3 max-sm:overflow-x-auto sm:flex-col sm:overflow-y-auto sm:px-6 sm:py-4">
+        <div className="flex min-h-0 flex-1 gap-3 px-3 py-3 max-sm:items-start max-sm:gap-2 max-sm:overflow-x-auto max-sm:overscroll-x-contain sm:flex-col sm:overflow-y-auto sm:px-6 sm:py-4">
           {groups.length === 0 && (
             <EmptyState compact className="py-6">No groups yet.</EmptyState>
           )}
@@ -120,7 +120,7 @@ export function GroupsPanel({
                     setPanel({ mode: "view", groupId: group.id });
                   }
                 }}
-                className="flex w-full shrink-0 cursor-pointer flex-col items-start gap-2.5 rounded border border-zinc-300 bg-white px-3 py-4 text-left transition hover:border-zinc-400 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400 max-sm:basis-[85%] max-sm:snap-start max-sm:only:basis-full"
+                className="flex w-full shrink-0 cursor-pointer flex-col items-start gap-2.5 rounded border border-zinc-300 bg-white px-3 py-4 text-left transition hover:border-zinc-400 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400 max-sm:w-max max-sm:max-w-full max-sm:gap-2 max-sm:py-2.5"
               >
                 <div className="flex w-full items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -156,6 +156,7 @@ export function GroupsPanel({
       </aside>
 
       <Modal
+        className="mobile-full-page team-mobile-modal"
         open={open}
         onClose={() => setPanel(null)}
         title={panelGroup ? panelGroup.name : "New Group"}
@@ -202,6 +203,7 @@ export function GroupsPanel({
       </Modal>
       {deleteTarget && (
         <ConfirmDialog
+          className="mobile-full-page team-mobile-modal"
           open
           title={`Delete the group "${deleteTarget.name}"?`}
           message="Its members stay on the team."

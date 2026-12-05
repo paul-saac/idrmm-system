@@ -20,7 +20,7 @@ const initialState: WorkerActionState = {};
 
 const LABEL = "text-sm font-medium text-zinc-900";
 const FIELD =
-  "rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200";
+  "w-full min-w-0 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200";
 
 // Stored as one full_name — split on the first space only, so "Juan Dela
 // Cruz" reads as Juan / Dela Cruz (a common shape for local surnames).
@@ -85,7 +85,7 @@ export function MemberForm({
   }, [state]);
 
   return (
-    <form id={`${formId}-form`} action={formAction} autoComplete="off" className="grid gap-4 sm:grid-cols-2" noValidate>
+    <form id={`${formId}-form`} action={formAction} autoComplete="off" className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
       <input type="hidden" name="category" value={category} />
       <input type="hidden" name="employmentType" value={employmentType} />
       <div className="flex flex-col gap-1.5">
@@ -164,7 +164,8 @@ export function MemberForm({
           ariaLabel="Date hired"
           required={creating}
           defaultValue={member?.dateHired ?? ""}
-          className={FIELD}
+          floating
+          className={`${FIELD} max-sm:text-[16px]`}
         />
       </div>
 
@@ -196,9 +197,9 @@ export function MemberForm({
           </div>
           <div className="flex shrink-0 flex-col justify-end">
             {/* No label of its own — the day names say what it is. */}
-            <div role="group" aria-label="Working days" className="flex gap-1.5">
+            <div role="group" aria-label="Working days" className="grid grid-cols-7 gap-1.5 sm:flex">
               {WEEKDAY_LABELS.map((day, index) => (
-                <label key={day} className="flex w-11 shrink-0 flex-col items-center gap-1">
+                <label key={day} className="flex min-w-0 flex-col items-center gap-1 sm:w-11 sm:shrink-0">
                   <span className="text-xs font-medium text-zinc-500 uppercase">{day}</span>
                   <input
                     name="workHours"
@@ -220,7 +221,7 @@ export function MemberForm({
       {(subcontractor || category === "professional") && (
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${formId}-email`} className={LABEL}>Email</label>
-          <input id={`${formId}-email`} name="contactEmail" type="email" maxLength={254} defaultValue={member?.contactEmail ?? ""} className="rounded border border-zinc-200 px-3 py-2 text-sm" />
+          <input id={`${formId}-email`} name="contactEmail" type="email" maxLength={254} defaultValue={member?.contactEmail ?? ""} className={FIELD} />
         </div>
       )}
       {children}
