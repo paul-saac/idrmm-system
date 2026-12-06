@@ -489,10 +489,10 @@ export interface Database {
           recipient_id: string;
           actor_id: string | null;
           actor_name: string | null;
-          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
+          kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved" | "baseline_proposal_submitted" | "baseline_proposal_approved" | "baseline_proposal_rejected";
           project_id: number;
           project_name: string;
-          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
+          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline" | "baseline_proposal";
           item_id: number;
           item_name: string;
           entry_date: string;
@@ -503,10 +503,10 @@ export interface Database {
           recipient_id: string;
           actor_id?: string | null;
           actor_name?: string | null;
-          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
+          kind?: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved" | "baseline_proposal_submitted" | "baseline_proposal_approved" | "baseline_proposal_rejected";
           project_id: number;
           project_name: string;
-          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
+          item_kind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline" | "baseline_proposal";
           item_id: number;
           item_name: string;
           entry_date: string;
@@ -1668,6 +1668,7 @@ export interface Database {
       };
       list_schedule_baselines: { Args: { p_project_id: number }; Returns: unknown };
       clear_schedule_baseline: { Args: { p_project_id: number; p_slot: number; p_expected_id: number }; Returns: undefined };
+      restore_schedule_baseline: { Args: { p_project_id: number; p_slot: number; p_expected_id: number }; Returns: unknown };
       save_schedule_baseline: { Args: { p_project_id: number; p_name: string; p_reason: string; p_slot: number; p_expected_id: number | null }; Returns: unknown };
       save_current_progress_log: {
         Args: { p_project_id: number; p_kind: string; p_item_id: number; p_input: unknown };
@@ -1716,6 +1717,29 @@ export interface Database {
         Returns: undefined;
       };
       linked_schedule_context: { Args: { p_project_id: number }; Returns: unknown };
+      list_foreman_schedule_decisions: { Args: { p_project_id: number; p_before_id?: number }; Returns: unknown };
+      record_foreman_schedule_decision: {
+        Args: { p_project_id: number; p_actor: string; p_kind: string; p_item_id: number; p_reason: string; p_version: string; p_changes: unknown };
+        Returns: undefined;
+      };
+      list_baseline_proposals: { Args: { p_project_id: number }; Returns: unknown };
+      project_sync_version: { Args: { p_project_id: number }; Returns: string };
+      submit_baseline_proposal: {
+        Args: { p_project_id: number; p_slot: number; p_reason: string; p_changes: unknown; p_draft_snapshot?: unknown; p_revised_from_proposal_id?: number };
+        Returns: unknown;
+      };
+      update_baseline_proposal: {
+        Args: { p_project_id: number; p_proposal_id: number; p_slot: number; p_reason: string; p_changes: unknown; p_draft_snapshot?: unknown };
+        Returns: unknown;
+      };
+      review_baseline_proposal: {
+        Args: { p_project_id: number; p_proposal_id: number; p_decision: string; p_review_notes?: string | null; p_expected_edit_count?: number | null };
+        Returns: unknown;
+      };
+      cancel_baseline_proposal: {
+        Args: { p_project_id: number; p_proposal_id: number };
+        Returns: unknown;
+      };
       apply_linked_schedule_changes: { Args: { p_project_id: number; p_version: string; p_changes: unknown }; Returns: undefined };
       save_estimate_successor: {
         Args: { p_project_id: number; p_source_kind: string; p_source_id: number; p_successor_kind: string | null;

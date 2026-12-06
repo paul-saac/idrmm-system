@@ -31,13 +31,13 @@ function shortDate(iso: string) {
 }
 
 /** One figure in the stats strip — a small caps label, then the figure. */
-function Stat({ label, value, description, onClick }: { label: string; value: ReactNode; description?: ReactNode; onClick?: () => void }) {
+function Stat({ label, value, description, descriptionClassName, onClick }: { label: string; value: ReactNode; description?: ReactNode; descriptionClassName?: string; onClick?: () => void }) {
   const content = <>
       <span className="text-xs font-medium tracking-wider text-zinc-500 uppercase">{label}</span>
       <span className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2 text-lg leading-7 font-semibold text-zinc-900">
         {value}
       </span>
-      {description && <span className="mt-1 text-xs leading-relaxed text-zinc-500">{description}</span>}
+      {description && <span className={`mt-1 text-xs leading-relaxed ${descriptionClassName ?? "text-zinc-500"}`}>{description}</span>}
     </>;
   const layout = "flex min-w-0 flex-col justify-center px-4 py-4 sm:px-6 xl:px-8";
   return onClick
@@ -68,6 +68,7 @@ export function ProjectHeader({
   baselines = [],
   canRunCompletionSimulation = false,
   savingProject = false,
+  proposalDraftMode = false,
   onEdit,
   onArchive,
 }: {
@@ -81,6 +82,7 @@ export function ProjectHeader({
   baselines?: ScheduleBaseline[];
   canRunCompletionSimulation?: boolean;
   savingProject?: boolean;
+  proposalDraftMode?: boolean;
   /** Admins' Edit project — left out where the project's read-only. */
   onEdit?: () => void;
   /** Admins' Archive/Unarchive project — available for completed or archived projects. */
@@ -219,6 +221,7 @@ export function ProjectHeader({
         <Stat
           label="Project schedule"
           onClick={() => setPerformanceOpen(true)}
+          descriptionClassName={proposalDraftMode ? "font-medium text-amber-700" : undefined}
           description={<>
             {matchingBaseline && scheduleFinish
               ? <><span className="font-semibold">{baselineSlotName(matchingBaseline.slot!)}</span> Target End Date: {fullDate(scheduleFinish)}</>
@@ -237,6 +240,7 @@ export function ProjectHeader({
         />
         <Stat label="Delay risk"
           onClick={() => setAssessmentOpen(true)}
+          descriptionClassName={proposalDraftMode ? "font-medium text-amber-700" : undefined}
           value={<span className={`flex items-center gap-2 ${riskStyles[assessment.risk]}`}>
             {riskLabels[assessment.risk]}<Info aria-hidden className="size-3.5 text-zinc-400" />
           </span>}
@@ -246,12 +250,13 @@ export function ProjectHeader({
         />
         <Stat label="Forecast completion"
           onClick={() => setForecastOpen(true)}
+          descriptionClassName={proposalDraftMode ? "font-medium text-amber-700" : undefined}
           value={<span className="flex items-center gap-2">
             {assessment.forecastDate ? fullDate(assessment.forecastDate) : <span className="text-zinc-500">Not available yet</span>}
             <Info aria-hidden className="size-3.5 text-zinc-400" />
           </span>}
           description={<>
-            <span className={delta !== null && delta > 0 ? "text-red-600" : undefined}>{assessment.forecastDate ? delta === null ? assessment.reason : <>{delta > 0 ? `${delta} calendar days behind ` : delta < 0 ? `${-delta} calendar days ahead of ` : "Within the "}{cardScheduleReference}</> : !baseline ? "Baseline not set" : assessment.reason}</span>
+            <span className={!proposalDraftMode && delta !== null && delta > 0 ? "text-red-600" : undefined}>{assessment.forecastDate ? delta === null ? assessment.reason : <>{delta > 0 ? `${delta} calendar days behind ` : delta < 0 ? `${-delta} calendar days ahead of ` : "Within the "}{cardScheduleReference}</> : !baseline ? "Baseline not set" : assessment.reason}</span>
             {baseline && project.targetEndDate && <><br />Target: {fullDate(project.targetEndDate)}{assessment.targetDifferenceDays !== null && ` · ${assessment.targetDifferenceDays > 0 ? `${assessment.targetDifferenceDays} days beyond target` : assessment.targetDifferenceDays < 0 ? `${-assessment.targetDifferenceDays} days before target` : "Within target"}`}</>}
           </>}
         />

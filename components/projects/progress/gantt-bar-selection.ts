@@ -18,7 +18,7 @@ export function barDragDays(pixels: number, columnWidth: number, view: string, f
 
 /** Summary bars move their children; overlapping selections move each saved row once. */
 export function selectedBarChanges(selected: ReadonlySet<string>, rows: Task[], categories: CostCategory[], days: number,
-  previousDates: ReadonlyMap<string, { start: string; end: string }> = new Map()): ScheduleDateChange[] {
+  previousDates: ReadonlyMap<string, { start: string; end: string }> = new Map(), allowDraftIds = false): ScheduleDateChange[] {
   if (!Number.isInteger(days) || days === 0) return [];
   const wanted = new Set(selected);
   for (const row of rows) {
@@ -34,7 +34,7 @@ export function selectedBarChanges(selected: ReadonlySet<string>, rows: Task[], 
     if (!wanted.has(row.id) || row.type === "project" || row.isDisabled) continue;
     const entry = sources.get(row.id);
     const source = entry?.source;
-    if (!source || source.id <= 0) continue;
+    if (!source || (!allowDraftIds && source.id <= 0)) continue;
     const start = shiftScheduleDate(day(row.start), days);
     const end = shiftScheduleDate(day(row.end), days - (row.type === "milestone" ? 0 : 1));
     if (!isScheduleDate(start) || !isScheduleDate(end)) throw new Error("Selected schedules must stay between 1980 and 2100.");

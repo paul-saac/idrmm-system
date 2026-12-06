@@ -27,7 +27,7 @@ export function TaskDependenciesFields({ id, source, categories }: { id: string;
     <input type="hidden" name="successorRowKeys" value={JSON.stringify(successors)} />
     <input type="hidden" name="previousPredecessorRowKeys" value={JSON.stringify(initial.predecessors)} />
     <input type="hidden" name="previousSuccessorRowKeys" value={JSON.stringify(initial.successors)} />
-    <div className="border-b border-zinc-200 px-6 py-4">
+    <div className="border-b border-zinc-200 bg-zinc-100 px-6 py-4">
       <h3 id={`${id}-dependencies`} className="text-sm font-medium text-zinc-900">Dependencies</h3>
     </div>
     <div className="grid grid-cols-2 items-center gap-3 px-6 py-3">

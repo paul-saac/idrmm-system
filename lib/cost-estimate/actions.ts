@@ -9,6 +9,7 @@ import { validOtherCostChanges, type OtherCostChange } from "./other-cost-lines"
 import { recordGanttCheckpoint } from "@/lib/cost-estimate/undo-redo";
 import type { CostCategory } from "@/lib/cost-estimate/data";
 import { manilaToday } from "@/components/admin/dashboard/calendar-model";
+import { nextWorkingDayOnOrAfter } from "./schedule-dates";
 import { moveSelectedSchedules } from "./schedule-actions";
 
 export type CostEstimateActionState = {
@@ -176,14 +177,23 @@ export async function createCategory(
     }
 
     const supabase = await createClient();
-    const today = manilaToday();
+    const { data: projectSchedule } = await supabase
+      .from("projects")
+      .select("working_days, holidays")
+      .eq("id", projectId)
+      .maybeSingle();
+    const defaultDate = nextWorkingDayOnOrAfter(
+      manilaToday(),
+      projectSchedule?.working_days ?? [1, 2, 3, 4, 5, 6],
+      projectSchedule?.holidays ?? []
+    );
     const { data, error } = await supabase
       .from("estimate_categories")
       .insert({
         project_id: projectId,
         category_name: categoryName,
-        planned_start_date: today,
-        planned_end_date: today,
+        planned_start_date: defaultDate,
+        planned_end_date: defaultDate,
       })
       .select("id")
       .single();
@@ -572,9 +582,18 @@ export async function createTask(
 
     const supabase = await createClient();
     if (!fields.plannedStartDate || !fields.plannedEndDate) {
-      const today = manilaToday();
-      fields.plannedStartDate ||= today;
-      fields.plannedEndDate ||= today;
+      const { data: projectSchedule } = await supabase
+        .from("projects")
+        .select("working_days, holidays")
+        .eq("id", projectId)
+        .maybeSingle();
+      const defaultDate = nextWorkingDayOnOrAfter(
+        manilaToday(),
+        projectSchedule?.working_days ?? [1, 2, 3, 4, 5, 6],
+        projectSchedule?.holidays ?? []
+      );
+      fields.plannedStartDate ||= defaultDate;
+      fields.plannedEndDate ||= defaultDate;
     }
     if (fields.isMilestone && fields.plannedStartDate) fields.plannedEndDate = fields.plannedStartDate;
 

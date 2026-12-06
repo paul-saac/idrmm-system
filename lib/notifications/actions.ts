@@ -6,11 +6,23 @@ import { getSessionProfile } from "@/lib/auth/session";
 /** One notification in the bell — see 0061_notifications.sql. */
 export type AppNotification = {
   id: number;
-  kind: "progress_override" | "material_request" | "equipment_request" | "sheet_submitted" | "safety_incident" | "incident_closed" | "material_out_of_stock" | "material_low_stock" | "baseline_saved";
+  kind:
+    | "progress_override"
+    | "material_request"
+    | "equipment_request"
+    | "sheet_submitted"
+    | "safety_incident"
+    | "incident_closed"
+    | "material_out_of_stock"
+    | "material_low_stock"
+    | "baseline_saved"
+    | "baseline_proposal_submitted"
+    | "baseline_proposal_approved"
+    | "baseline_proposal_rejected";
   actorName: string | null;
   projectId: number;
   projectName: string;
-  itemKind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline";
+  itemKind: "task" | "category" | "material_request" | "equipment_request" | "sheet" | "incident" | "material_stock" | "baseline" | "baseline_proposal";
   itemId: number;
   itemName: string;
   /** The day whose progress was overridden, YYYY-MM-DD. */

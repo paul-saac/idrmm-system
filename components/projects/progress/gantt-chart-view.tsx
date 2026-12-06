@@ -29,7 +29,12 @@ import type { ProjectInsightDestination } from "@/lib/project-insights/types";
 import { EditIcon } from "@/components/icons/edit-icon";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import { BaselineComparisonView } from "./baseline-comparison-view";
+import { BaselineDetailsContent } from "./baseline-details-content";
+import { BaselineProposalsModal, SubmitBaselineProposalModal, type EditingProposalContext } from "./baseline-proposals-modal";
+import { createClient as createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { listScheduleBaselines } from "@/lib/cost-estimate/baseline-actions";
+import { listBaselineProposals, type ProposedResourceRequest, type ScheduleBaselineProposal } from "@/lib/cost-estimate/baseline-proposal-actions";
+import { buildDraftProposal, hydrateDraftFromProposal } from "@/lib/cost-estimate/draft-proposal-diff";
 import { baselineRows, latestBaselineSlot, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
 import { GanttBaselineLayer } from "./gantt-baseline-layer";
 import { baselineOverlayExtent, baselineRowKey } from "./gantt-baseline-overlay";
@@ -85,7 +90,7 @@ import {
   resetGanttHistory,
 } from "@/lib/cost-estimate/undo-redo-actions";
 import type { CostCategory, CostTask, TaskPriority } from "@/lib/cost-estimate/data";
-import type { ScheduleDateChange } from "@/lib/cost-estimate/schedule-dates";
+import { nextWorkingDayOnOrAfter, type ScheduleDateChange } from "@/lib/cost-estimate/schedule-dates";
 import { moveSelectedSchedules } from "@/lib/cost-estimate/schedule-actions";
 import { linkedScheduleChanges, scheduleContext } from "@/lib/cost-estimate/linked-schedules";
 import { calculateCriticalPath } from "@/lib/cost-estimate/critical-path";
@@ -844,6 +849,7 @@ export function GanttChartView({
   onImportBom,
   onNavigateToCostEstimate,
   onNavigateInsight,
+  onProposalDraftModeChange,
   materialStocks,
 }: {
   projectId: number;
@@ -927,6 +933,7 @@ export function GanttChartView({
   onImportBom: () => void;
   onNavigateToCostEstimate?: (target: CostNavigateDestination) => void;
   onNavigateInsight: (destination: ProjectInsightDestination) => void;
+  onProposalDraftModeChange?: (active: boolean) => void;
   materialStocks?: MaterialStockItem[];
 }) {
   const router = useRouter();
@@ -1130,7 +1137,47 @@ export function GanttChartView({
   // reference, and this array is freshly created on every render while
   // any of these three overrides is active, so using it there would
   // make every override expire the render after it's set.
+  const [proposalDraftMode, setProposalDraftMode] = useState(false);
+  const [draftCategories, setDraftCategories] = useState<CostCategory[] | null>(null);
+  const [draftTaskWorkers, setDraftTaskWorkers] = useState<Record<number, number[]> | null>(null);
+  const [draftCategoryWorkers, setDraftCategoryWorkers] = useState<Record<number, number[]> | null>(null);
+  const [draftResourceRequests, setDraftResourceRequests] = useState<ProposedResourceRequest[]>([]);
+  const [highlightedDraftRequestId, setHighlightedDraftRequestId] = useState<string | null>(null);
+  const [draftUndoStack, setDraftUndoStack] = useState<Array<{
+    categories: CostCategory[];
+    taskWorkers: Record<number, number[]>;
+    categoryWorkers: Record<number, number[]>;
+    resourceRequests: ProposedResourceRequest[];
+  }>>([]);
+  const [draftRedoStack, setDraftRedoStack] = useState<Array<{
+    categories: CostCategory[];
+    taskWorkers: Record<number, number[]>;
+    categoryWorkers: Record<number, number[]>;
+    resourceRequests: ProposedResourceRequest[];
+  }>>([]);
+  const draftTempIdRef = useRef(-1000);
+  const [proposalSubmitOpen, setProposalSubmitOpen] = useState(false);
+  const [discardDraftConfirmOpen, setDiscardDraftConfirmOpen] = useState(false);
+  const [editingProposal, setEditingProposal] = useState<EditingProposalContext | null>(null);
+  const [proposalsOpen, setProposalsOpen] = useState(false);
+  const [initialProposalId, setInitialProposalId] = useState<number | null>(null);
+  const [proposals, setProposals] = useState<ScheduleBaselineProposal[]>([]);
+  const [proposalsLoading, setProposalsLoading] = useState(false);
+
+  function pushDraftHistory() {
+    if (!draftCategories) return;
+    const snap = {
+      categories: draftCategories.map((c) => ({ ...c, tasks: c.tasks.map((t) => ({ ...t })) })),
+      taskWorkers: { ...(draftTaskWorkers ?? savedTaskWorkers) },
+      categoryWorkers: { ...(draftCategoryWorkers ?? savedCategoryWorkers) },
+      resourceRequests: draftResourceRequests.map((r) => ({ ...r })),
+    };
+    setDraftUndoStack((prev) => [...prev.slice(-99), snap]);
+    setDraftRedoStack([]);
+  }
+
   const localCategoriesForDisplay = useMemo(() => {
+    if (proposalDraftMode && draftCategories) return draftCategories;
     if (historyPreview) return historyPreview;
     let result = activeCategoriesOverride ?? categories;
     if (activeNewPhases.length) {
@@ -1156,7 +1203,7 @@ export function GanttChartView({
     if (activeNests.length) result = applyPendingNests(result, activeNests);
     if (activeOutdents.length) result = applyPendingOutdents(result, activeOutdents);
     return result;
-  }, [categories, activeCategoriesOverride, activeNewPhases, activeNewTasks, activeDeletions, activeModalEdits, activeRowMoves, activeNests, activeOutdents, historyPreview]);
+  }, [proposalDraftMode, draftCategories, categories, activeCategoriesOverride, activeNewPhases, activeNewTasks, activeDeletions, activeModalEdits, activeRowMoves, activeNests, activeOutdents, historyPreview]);
   const categoriesForDisplay = useMemo(() => {
     const updated = withSavedEstimateProgress(applyEstimateChanges(localCategoriesForDisplay, sharedCostChanges), {
       task: taskProgressToday, category: categoryProgressToday, workingDays, holidays,
@@ -1234,10 +1281,12 @@ export function GanttChartView({
   const replaceEquipmentPlans = (state: EquipmentTracking | null, update: { key: string; plans: EquipmentTracking["plans"] }) =>
     state && { ...state, plans: [...state.plans.filter(plan => plan.itemKey !== update.key), ...update.plans] };
   const [equipmentTracking, previewEquipmentPlans] = useOptimistic(savedEquipmentTracking, replaceEquipmentPlans);
-  const [taskWorkerAssignments, previewTaskWorkers] = useOptimistic(savedTaskWorkers,
+  const [optimisticTaskWorkers, previewTaskWorkers] = useOptimistic(savedTaskWorkers,
     (state, update: { id: number; workers: number[] }) => ({ ...state, [update.id]: update.workers }));
-  const [categoryWorkerAssignments, previewCategoryWorkers] = useOptimistic(savedCategoryWorkers,
+  const [optimisticCategoryWorkers, previewCategoryWorkers] = useOptimistic(savedCategoryWorkers,
     (state, update: { id: number; workers: number[] }) => ({ ...state, [update.id]: update.workers }));
+  const taskWorkerAssignments = proposalDraftMode && draftTaskWorkers ? draftTaskWorkers : optimisticTaskWorkers;
+  const categoryWorkerAssignments = proposalDraftMode && draftCategoryWorkers ? draftCategoryWorkers : optimisticCategoryWorkers;
   const savingAssignments = useRef(new Set<string>());
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
@@ -1262,6 +1311,16 @@ export function GanttChartView({
 
   async function saveWorkers(kind: "task" | "category", id: number, workerIds: number[]) {
     setAssignWorkersModal(null);
+    if (proposalDraftMode && !canEdit) {
+      pushDraftHistory();
+      const merged = [...new Set([...defaultWorkerIds, ...workerIds])];
+      if (kind === "task") {
+        setDraftTaskWorkers((prev) => ({ ...(prev ?? savedTaskWorkers), [id]: merged }));
+      } else {
+        setDraftCategoryWorkers((prev) => ({ ...(prev ?? savedCategoryWorkers), [id]: merged }));
+      }
+      return {};
+    }
     const preview = kind === "task" ? previewTaskWorkers : previewCategoryWorkers;
     const save = kind === "task" ? setTaskWorkers : setCategoryWorkers;
     saveAssignment(`workers:${kind}-${id}`, () => preview({ id, workers: [...defaultWorkerIds, ...workerIds] }),
@@ -1372,6 +1431,19 @@ export function GanttChartView({
   const [baselineDetails, setBaselineDetails] = useState<ScheduleBaseline | null>(null);
   const savedBaseline = scheduleView === "gantt" && viewedBaseline?.project_id === projectId ? viewedBaseline : null;
   const baselineNotice = searchParams.get("baseline");
+  const proposalNotice = searchParams.get("proposal");
+  useEffect(() => {
+    if (!proposalNotice) return;
+    const id = Number(proposalNotice);
+    if (Number.isSafeInteger(id) && id > 0) {
+      setInitialProposalId(id);
+      setProposalsOpen(true);
+    }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("proposal") !== proposalNotice) return;
+    url.searchParams.delete("proposal");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [proposalNotice]);
   useEffect(() => {
     if (!baselineNotice) return;
     let cancelled = false;
@@ -1396,6 +1468,258 @@ export function GanttChartView({
   const { isAdmin, basePath } = usePortal();
   const canRecordProgress = useProjectCanEdit();
   const canEdit = canRecordProgress && basePath !== "/foreman" && !ganttLocked;
+  const isForemanPortal = basePath === "/foreman";
+  const canProposeBaseline = isForemanPortal && canRecordProgress && !ganttLocked;
+  const isDraftProposalActive = proposalDraftMode && canProposeBaseline;
+  const canEditScheduleDates = canEdit || isDraftProposalActive;
+  const pendingProposalCount = useMemo(() => proposals.filter(p => p.status === "pending").length, [proposals]);
+  const workerNameById = useMemo(() => {
+    const map: Record<number, string> = {};
+    for (const w of workers) map[w.id] = w.fullName;
+    return map;
+  }, [workers]);
+  const draftProposal = useMemo(() => {
+    if (!isDraftProposalActive || !draftCategories) return null;
+    return buildDraftProposal(
+      categories,
+      savedTaskWorkers,
+      savedCategoryWorkers,
+      draftCategories,
+      draftTaskWorkers ?? savedTaskWorkers,
+      draftCategoryWorkers ?? savedCategoryWorkers,
+      draftResourceRequests,
+      workerNameById
+    );
+  }, [isDraftProposalActive, draftCategories, categories, savedTaskWorkers, savedCategoryWorkers, draftTaskWorkers, draftCategoryWorkers, draftResourceRequests, workerNameById]);
+  useEffect(() => {
+    let cancelled = false;
+    const loadProposals = (initial = false) => {
+      if (initial) setProposalsLoading(true);
+      void listBaselineProposals(projectId)
+        .then((result) => {
+          if (cancelled) return;
+          if (result.proposals) setProposals(result.proposals);
+          if (initial) setProposalsLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled && initial) setProposalsLoading(false);
+        });
+    };
+    loadProposals(true);
+
+    const supabase = createBrowserSupabaseClient();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled || !session) return;
+      supabase.realtime.setAuth(session.access_token);
+      channel = supabase
+        .channel(`baseline-proposals:${projectId}:${successorArrowId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "schedule_baseline_proposals",
+            filter: `project_id=eq.${projectId}`,
+          },
+          (payload) => {
+            if (cancelled) return;
+            loadProposals(false);
+            const nextStatus = (payload.new as { status?: string } | null)?.status;
+            if (nextStatus === "approved") {
+              void listScheduleBaselines(projectId).then((res) => {
+                if (!cancelled && res.baselines && onBaselinesChange) {
+                  onBaselinesChange(res.baselines);
+                }
+              });
+              router.refresh();
+            }
+          }
+        )
+        .subscribe();
+    });
+
+    const handleFocus = () => loadProposals(false);
+    const handleProjectSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: number }>).detail;
+      if (detail?.projectId !== projectId) return;
+      loadProposals(false);
+      void listScheduleBaselines(projectId).then((res) => {
+        if (!cancelled && res.baselines && onBaselinesChange) {
+          onBaselinesChange(res.baselines);
+        }
+      });
+    };
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("idrmm:project-sync", handleProjectSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("idrmm:project-sync", handleProjectSync);
+      if (channel) supabase.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+  const draftStorageKey = `idrmm:proposal-draft:${projectId}`;
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isForemanPortal || !canRecordProgress) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLoadedDraftKey(draftStorageKey);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      if (raw) {
+        const stored = JSON.parse(raw) as {
+          categories?: CostCategory[];
+          taskWorkers?: Record<number, number[]>;
+          categoryWorkers?: Record<number, number[]>;
+          resourceRequests?: ProposedResourceRequest[];
+          editingProposal?: EditingProposalContext | null;
+        };
+        if (stored && Array.isArray(stored.categories) && stored.categories.length > 0) {
+          setDraftCategories(stored.categories);
+          setDraftTaskWorkers(stored.taskWorkers ?? { ...savedTaskWorkers });
+          setDraftCategoryWorkers(stored.categoryWorkers ?? { ...savedCategoryWorkers });
+          setDraftResourceRequests(Array.isArray(stored.resourceRequests) ? stored.resourceRequests : []);
+          setEditingProposal(stored.editingProposal ?? null);
+          setProposalDraftMode(true);
+        }
+      }
+    } catch {
+      // Ignore unavailable or invalid draft storage.
+    }
+    setLoadedDraftKey(draftStorageKey);
+    // Restore persisted Foreman draft once per project mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey, isForemanPortal, canRecordProgress]);
+  useEffect(() => {
+    if (loadedDraftKey !== draftStorageKey) return;
+    try {
+      if (proposalDraftMode && draftCategories) {
+        window.localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            categories: draftCategories,
+            taskWorkers: draftTaskWorkers ?? savedTaskWorkers,
+            categoryWorkers: draftCategoryWorkers ?? savedCategoryWorkers,
+            resourceRequests: draftResourceRequests,
+            editingProposal,
+          })
+        );
+      } else {
+        window.localStorage.removeItem(draftStorageKey);
+      }
+    } catch {
+      // Ignore unavailable or full localStorage.
+    }
+  }, [
+    loadedDraftKey,
+    draftStorageKey,
+    proposalDraftMode,
+    draftCategories,
+    draftTaskWorkers,
+    draftCategoryWorkers,
+    draftResourceRequests,
+    editingProposal,
+    savedTaskWorkers,
+    savedCategoryWorkers,
+  ]);
+  const draftTotalChangeCount =
+    (draftProposal?.changes.length ?? 0) +
+    (draftProposal?.workerChanges.length ?? 0) +
+    (draftProposal?.resourceRequests.length ?? 0);
+  const hasDraftChangesSinceProposalLoad =
+    !editingProposal ||
+    !editingProposal.initialSnapshotJson ||
+    JSON.stringify(draftProposal?.snapshot ?? null) !== editingProposal.initialSnapshotJson;
+  const hasDraftProposalChanges = isDraftProposalActive && draftTotalChangeCount > 0;
+  useEffect(() => {
+    onProposalDraftModeChange?.(hasDraftProposalChanges);
+    return () => { onProposalDraftModeChange?.(false); };
+  }, [hasDraftProposalChanges, onProposalDraftModeChange]);
+  function enterProposalDraft() {
+    clearHistoryOverrides();
+    setViewedBaseline(null);
+    setScheduleView("gantt");
+    setSelectedRowIds(new Set());
+    setSelectedBarIds(new Set());
+    setDraftCategories(categories.map(c => ({ ...c, tasks: c.tasks.map(t => ({ ...t })) })));
+    setDraftTaskWorkers({ ...savedTaskWorkers });
+    setDraftCategoryWorkers({ ...savedCategoryWorkers });
+    setDraftResourceRequests([]);
+    setEditingProposal(null);
+    setDraftUndoStack([]);
+    setDraftRedoStack([]);
+    setProposalDraftMode(true);
+    setBarGroupError(null);
+    setModalSaveError(null);
+    setRowMoveError(null);
+  }
+  function loadProposalIntoDraft(proposal: ScheduleBaselineProposal, mode: "edit" | "revise") {
+    clearHistoryOverrides();
+    const hydrated = hydrateDraftFromProposal(categories, savedTaskWorkers, savedCategoryWorkers, proposal);
+    const initialDiff = buildDraftProposal(
+      categories,
+      savedTaskWorkers,
+      savedCategoryWorkers,
+      hydrated.categories,
+      hydrated.taskWorkers,
+      hydrated.categoryWorkers,
+      hydrated.resourceRequests,
+      workerNameById
+    );
+    setViewedBaseline(null);
+    setScheduleView("gantt");
+    setProposalsOpen(false);
+    setSelectedRowIds(new Set());
+    setSelectedBarIds(new Set());
+    setDraftCategories(hydrated.categories);
+    setDraftTaskWorkers(hydrated.taskWorkers);
+    setDraftCategoryWorkers(hydrated.categoryWorkers);
+    setDraftResourceRequests(hydrated.resourceRequests);
+    setEditingProposal({
+      id: proposal.id,
+      mode,
+      slot: proposal.slot,
+      reason: proposal.reason,
+      initialSnapshotJson: JSON.stringify(initialDiff.snapshot),
+    });
+    setDraftUndoStack([]);
+    setDraftRedoStack([]);
+    setProposalDraftMode(true);
+    setBarGroupError(null);
+    setModalSaveError(null);
+    setRowMoveError(null);
+  }
+  function discardProposalDraft() {
+    clearHistoryOverrides();
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore unavailable localStorage.
+    }
+    setDraftCategories(null);
+    setDraftTaskWorkers(null);
+    setDraftCategoryWorkers(null);
+    setDraftResourceRequests([]);
+    setEditingProposal(null);
+    setDraftUndoStack([]);
+    setDraftRedoStack([]);
+    setSelectedRowIds(new Set());
+    setSelectedBarIds(new Set());
+    setEditingCategoryId(null);
+    setEditingTaskId(null);
+    setTaskModal(null);
+    setCategoryModal(null);
+    setProposalDraftMode(false);
+    setProposalSubmitOpen(false);
+    setDiscardDraftConfirmOpen(false);
+    setBarGroupError(null);
+    setModalSaveError(null);
+    setRowMoveError(null);
+  }
   // The Calendar view's Add event / event chip — a new event on a day,
   // or an existing one to edit. See ProjectEventModalContent.
   const [eventModal, setEventModal] = useState<
@@ -1435,13 +1759,46 @@ export function GanttChartView({
     close: () => void,
     items?: { taskIds: number[]; categoryIds: number[] }
   ) {
-    if (!canEdit || deleting) return;
+    if (!canEditScheduleDates || deleting) return;
     setDeleteError(null);
     setPendingDelete({ kind, name, remove, close, items });
   }
 
   async function runPendingDelete() {
-    if (!pendingDelete || !canEdit || deleting) return;
+    if (!pendingDelete || !canEditScheduleDates || deleting) return;
+    if (isDraftProposalActive && pendingDelete.items) {
+      pushDraftHistory();
+      const { taskIds, categoryIds } = pendingDelete.items;
+      const catSet = new Set(categoryIds);
+      const taskSet = new Set(taskIds);
+      setDraftCategories((prev) => {
+        if (!prev) return prev;
+        const removedTaskIds = new Set(taskIds);
+        for (const cat of prev) {
+          if (catSet.has(cat.id)) {
+            for (const t of cat.tasks) removedTaskIds.add(t.id);
+          }
+        }
+        const stripDeletedDeps = <T extends DependencyFields>(row: T): T =>
+          withPredecessors(
+            row,
+            rowPredecessors(row).filter(
+              (ref) => !(ref.kind === "category" ? catSet.has(ref.id) : removedTaskIds.has(ref.id))
+            )
+          );
+        return prev
+          .filter((cat) => !catSet.has(cat.id))
+          .map((cat) => ({
+            ...stripDeletedDeps(cat),
+            tasks: cat.tasks
+              .filter((task) => !taskSet.has(task.id))
+              .map((task) => stripDeletedDeps(task)),
+          }));
+      });
+      pendingDelete.close();
+      setPendingDelete(null);
+      return;
+    }
     const request = pendingDelete;
     const deletion = request.items ? { ...request.items, pending: true } : null;
     setDeleting(true);
@@ -1519,6 +1876,12 @@ export function GanttChartView({
   }
 
   function handleRowMove(move: ScheduleRowMove) {
+    if (isDraftProposalActive) {
+      if (deleting || move.id === 0 || move.targetId === 0 || move.id === move.targetId) return;
+      pushDraftHistory();
+      setDraftCategories((prev) => (prev ? applyPendingScheduleMoves(prev, [{ token: 1, move, pending: false }]) : prev));
+      return;
+    }
     if (!canEdit || deleting || isUndoRedoPending || (activeNests.length > 0 || activeOutdents.length > 0) || move.id <= 0 || move.targetId <= 0) return;
     if (!scheduleOrderForMove(categoriesForDisplay, move)) return;
     const token = ++rowMoveSequence.current;
@@ -1544,6 +1907,14 @@ export function GanttChartView({
   }
 
   function handleNest(move: NestMove) {
+    if (isDraftProposalActive) {
+      if (deleting || !canNest(categoriesForDisplay, move)) return;
+      pushDraftHistory();
+      const taskId = move.kind === "task" ? move.id : --draftTempIdRef.current;
+      setDraftCategories((prev) => (prev ? applyPendingNests(prev, [{ token: 1, move, taskId, pending: false }]) : prev));
+      setCollapsedPhaseIds(previous => { const next = new Set(previous); next.delete(phaseRowId(move.categoryId)); return next; });
+      return;
+    }
     if (!canEdit || deleting || isUndoRedoPending || savingRowOrder || !canNest(categoriesForDisplay, move)) return;
     const token = ++rowMoveSequence.current;
     const taskId = move.kind === "task" ? move.id : --creationSequence.current;
@@ -1569,6 +1940,13 @@ export function GanttChartView({
   }
 
   function handleOutdent(move: OutdentMove) {
+    if (isDraftProposalActive) {
+      if (deleting || !canOutdent(categoriesForDisplay, move)) return;
+      pushDraftHistory();
+      const categoryId = --draftTempIdRef.current;
+      setDraftCategories((prev) => (prev ? applyPendingOutdents(prev, [{ token: 1, move, categoryId, pending: false }]) : prev));
+      return;
+    }
     if (!canEdit || deleting || isUndoRedoPending || savingRowOrder || !canOutdent(categoriesForDisplay, move)) return;
     const token = ++rowMoveSequence.current;
     const categoryId = --creationSequence.current;
@@ -1617,12 +1995,52 @@ export function GanttChartView({
   }, []);
 
   function handleUndo() {
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (isDraft) {
+      if (draftUndoStack.length === 0 || !draftCategories) return;
+      const previous = draftUndoStack[draftUndoStack.length - 1];
+      const current = {
+        categories: draftCategories.map((c) => ({ ...c, tasks: c.tasks.map((t) => ({ ...t })) })),
+        taskWorkers: { ...(draftTaskWorkers ?? savedTaskWorkers) },
+        categoryWorkers: { ...(draftCategoryWorkers ?? savedCategoryWorkers) },
+        resourceRequests: draftResourceRequests.map((r) => ({ ...r })),
+      };
+      setDraftUndoStack((stack) => stack.slice(0, -1));
+      setDraftRedoStack((stack) => [...stack, current]);
+      setDraftCategories(previous.categories);
+      setDraftTaskWorkers(previous.taskWorkers);
+      setDraftCategoryWorkers(previous.categoryWorkers);
+      setDraftResourceRequests(previous.resourceRequests);
+      setEditingCategoryId(null);
+      setEditingTaskId(null);
+      return;
+    }
     if (!canEdit || savedBaseline || baselineView || baselinesOpen || savingSharedCost || savingHierarchy) return;
     if ((!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo))) return;
     return handleHistory("undo");
   }
 
   function handleRedo() {
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (isDraft) {
+      if (draftRedoStack.length === 0 || !draftCategories) return;
+      const next = draftRedoStack[draftRedoStack.length - 1];
+      const current = {
+        categories: draftCategories.map((c) => ({ ...c, tasks: c.tasks.map((t) => ({ ...t })) })),
+        taskWorkers: { ...(draftTaskWorkers ?? savedTaskWorkers) },
+        categoryWorkers: { ...(draftCategoryWorkers ?? savedCategoryWorkers) },
+        resourceRequests: draftResourceRequests.map((r) => ({ ...r })),
+      };
+      setDraftRedoStack((stack) => stack.slice(0, -1));
+      setDraftUndoStack((stack) => [...stack, current]);
+      setDraftCategories(next.categories);
+      setDraftTaskWorkers(next.taskWorkers);
+      setDraftCategoryWorkers(next.categoryWorkers);
+      setDraftResourceRequests(next.resourceRequests);
+      setEditingCategoryId(null);
+      setEditingTaskId(null);
+      return;
+    }
     if (!canEdit || savedBaseline || baselineView || baselinesOpen || savingSharedCost || savingHierarchy) return;
     if ((!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo))) return;
     return handleHistory("redo");
@@ -1726,6 +2144,13 @@ export function GanttChartView({
     savingHierarchy,
     categoryModal,
     taskModal,
+    proposalDraftMode,
+    draftUndoStack,
+    draftRedoStack,
+    draftCategories,
+    draftTaskWorkers,
+    draftCategoryWorkers,
+    draftResourceRequests,
   ]);
 
   // Which phase row's Start/End/Percent Complete cell currently has its
@@ -1961,7 +2386,7 @@ export function GanttChartView({
         isMilestone: boolean;
       }
     ) => {
-      if (row.id <= 0 || !row.plannedStartDate || !row.plannedEndDate) return;
+      if ((!isDraftProposalActive && row.id <= 0) || !row.plannedStartDate || !row.plannedEndDate) return;
       if (row.plannedEndDate < row.plannedStartDate) return;
       items.push({
         kind,
@@ -1978,7 +2403,7 @@ export function GanttChartView({
       for (const task of category.tasks) add("task", category.id, task);
     }
     return items;
-  }, [categoriesForDisplay]);
+  }, [categoriesForDisplay, isDraftProposalActive]);
 
   const categoryById = useMemo(() => {
     const map = new Map<
@@ -2257,8 +2682,10 @@ export function GanttChartView({
   // but this is the actual, correct lookup rather than relying on that.
   const effectiveTasks: GanttTask[] = useMemo(() => {
     if (
-      pendingScheduleOverrides.size === 0 &&
-      pendingCategoryScheduleOverrides.size === 0
+      isForemanPortal ||
+      isDraftProposalActive ||
+      (pendingScheduleOverrides.size === 0 &&
+        pendingCategoryScheduleOverrides.size === 0)
     ) {
       return tasks;
     }
@@ -2371,6 +2798,8 @@ export function GanttChartView({
       };
     });
   }, [
+    isForemanPortal,
+    isDraftProposalActive,
     tasks,
     pendingScheduleOverrides,
     pendingCategoryScheduleOverrides,
@@ -2386,19 +2815,21 @@ export function GanttChartView({
 
   const forecastToday = manilaToday();
   const tooltipForecast = useMemo(() => {
-    const forecastCategories = categoriesForDisplay.map(category => {
-      const ownDates = pendingCategoryScheduleOverrides.get(category.id);
-      return { ...category, ...(ownDates ? { plannedStartDate: ownDates.start, plannedEndDate: ownDates.end } : {}),
-        tasks: category.tasks.map(task => {
-          const dates = pendingScheduleOverrides.get(task.id);
-          return dates ? { ...task, plannedStartDate: dates.start, plannedEndDate: dates.end } : task;
-        }),
-      };
-    });
+    const forecastCategories = isForemanPortal
+      ? categoriesForDisplay
+      : categoriesForDisplay.map(category => {
+          const ownDates = pendingCategoryScheduleOverrides.get(category.id);
+          return { ...category, ...(ownDates ? { plannedStartDate: ownDates.start, plannedEndDate: ownDates.end } : {}),
+            tasks: category.tasks.map(task => {
+              const dates = pendingScheduleOverrides.get(task.id);
+              return dates ? { ...task, plannedStartDate: dates.start, plannedEndDate: dates.end } : task;
+            }),
+          };
+        });
     return assessProjectSchedule({ project: { startDate: projectStartDate, targetEndDate: projectEndDate, actualEndDate: null, workingDays, holidays },
       baseline: latestBaselineSlot(initialBaselines.baselines ?? [], 0),
       categories: forecastCategories, taskRecords: taskProgressToday, categoryRecords: categoryProgressToday, today: forecastToday });
-  }, [categoriesForDisplay, pendingCategoryScheduleOverrides, pendingScheduleOverrides, projectStartDate, projectEndDate, workingDays, holidays, taskProgressToday, categoryProgressToday, forecastToday, initialBaselines]);
+  }, [isForemanPortal, categoriesForDisplay, pendingCategoryScheduleOverrides, pendingScheduleOverrides, projectStartDate, projectEndDate, workingDays, holidays, taskProgressToday, categoryProgressToday, forecastToday, initialBaselines]);
 
   const [pendingPriorityOverrides, setPriorityOverride, clearPriorityOverride] =
     usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.tasks.some(task => task.id === id && task.priority === value)));
@@ -2418,21 +2849,26 @@ export function GanttChartView({
     clearCategoryNameOverride,
   ] = usePendingOverrides<string>(categories, (rows, id, value) => rows.some(category => category.id === id && category.name === value));
 
-  const publishedCategories = useMemo(() => localCategoriesForDisplay.map(category => {
-    const categorySchedule = pendingCategoryScheduleOverrides.get(category.id);
-    return { ...category,
-      name: pendingCategoryNameOverrides.get(category.id) ?? category.name,
-      priority: (pendingCategoryPriorityOverrides.get(category.id) ?? category.priority) as TaskPriority,
-      ...(categorySchedule ? { plannedStartDate: categorySchedule.start, plannedEndDate: categorySchedule.end } : {}),
-      tasks: category.tasks.map(task => {
-        const schedule = pendingScheduleOverrides.get(task.id);
-        return { ...task, name: pendingNameOverrides.get(task.id) ?? task.name,
-          priority: (pendingPriorityOverrides.get(task.id) ?? task.priority) as TaskPriority,
-          ...(schedule ? { plannedStartDate: schedule.start, plannedEndDate: schedule.end } : {}),
-        };
-      }),
-    };
-  }), [localCategoriesForDisplay, pendingCategoryScheduleOverrides, pendingCategoryNameOverrides, pendingCategoryPriorityOverrides,
+  const publishedCategories = useMemo(() => {
+    if (isForemanPortal) {
+      return isDraftProposalActive && draftCategories ? draftCategories : categories;
+    }
+    return localCategoriesForDisplay.map(category => {
+      const categorySchedule = pendingCategoryScheduleOverrides.get(category.id);
+      return { ...category,
+        name: pendingCategoryNameOverrides.get(category.id) ?? category.name,
+        priority: (pendingCategoryPriorityOverrides.get(category.id) ?? category.priority) as TaskPriority,
+        ...(categorySchedule ? { plannedStartDate: categorySchedule.start, plannedEndDate: categorySchedule.end } : {}),
+        tasks: category.tasks.map(task => {
+          const schedule = pendingScheduleOverrides.get(task.id);
+          return { ...task, name: pendingNameOverrides.get(task.id) ?? task.name,
+            priority: (pendingPriorityOverrides.get(task.id) ?? task.priority) as TaskPriority,
+            ...(schedule ? { plannedStartDate: schedule.start, plannedEndDate: schedule.end } : {}),
+          };
+        }),
+      };
+    });
+  }, [isForemanPortal, isDraftProposalActive, draftCategories, categories, localCategoriesForDisplay, pendingCategoryScheduleOverrides, pendingCategoryNameOverrides, pendingCategoryPriorityOverrides,
     pendingScheduleOverrides, pendingNameOverrides, pendingPriorityOverrides]);
 
   const availableColumnIds = RESIZABLE_COLUMN_IDS.filter(id => savedBaseline || (id !== "baselineStart" && id !== "baselineEnd"));
@@ -2622,7 +3058,12 @@ export function GanttChartView({
   useLayoutEffect(() => {
     previewHistory.observe(publishedCategories);
     publishGantt?.(categories, publishedCategories);
-  }, [publishGantt, categories, publishedCategories, previewHistory]);
+    if (isForemanPortal && isDraftProposalActive) {
+      return () => {
+        publishGantt?.(categories, categories);
+      };
+    }
+  }, [publishGantt, categories, publishedCategories, previewHistory, isForemanPortal, isDraftProposalActive]);
 
   // A click on a task's own bar opens Progress Tracking Override — the
   // flow this whole feature is centered on ("the user simply clicks the
@@ -2647,16 +3088,17 @@ export function GanttChartView({
   }
   function handleBarDoubleClick(row: GanttTask) {
     cancelBarClick();
-    if (!canEdit || barJustDraggedRef.current || row.id.startsWith(FILLER_ROW_ID_PREFIX)) return;
+    const canOpenModal = canEdit || (typeof proposalDraftMode === "boolean" && proposalDraftMode);
+    if (!canOpenModal || barJustDraggedRef.current || row.id.startsWith(FILLER_ROW_ID_PREFIX)) return;
     setProgressModal(null);
     const task = taskById.get(row.id);
-    if (task && task.id > 0) {
+    if (task && (task.id > 0 || (typeof proposalDraftMode === "boolean" && proposalDraftMode))) {
       const override = pendingScheduleOverrides.get(task.id);
       setTaskModal(override ? { ...task, plannedStartDate: override.start, plannedEndDate: override.end } : task);
       return;
     }
     const category = categoryById.get(row.id);
-    if (category && category.id > 0) setCategoryModal(category);
+    if (category && (category.id > 0 || (typeof proposalDraftMode === "boolean" && proposalDraftMode))) setCategoryModal(category);
   }
   function handleBarClick(row: GanttTask) {
     cancelBarClick();
@@ -2797,7 +3239,7 @@ export function GanttChartView({
   // rows always sort after every real one. Kept separate from
   // effectiveTasks/visibleTasks (used everywhere else) so none of that
   // ever has to know filler rows exist.
-  const chartTasks = [...effectiveTasks.map(task => ({ ...task, isDisabled: !canEdit || task.isDisabled })), ...fillerTasks]
+  const chartTasks = [...effectiveTasks.map(task => ({ ...task, isDisabled: !canEditScheduleDates || task.isDisabled })), ...fillerTasks]
     .map((task, index) => {
       const category = categoryById.get(task.id);
       const name = category ? pendingCategoryNameOverrides.get(category.id) : pendingNameOverrides.get(Number(task.id));
@@ -2859,11 +3301,13 @@ export function GanttChartView({
   }, []);
 
   function persistBarGroup(changes: ScheduleDateChange[], onPreview?: (changes: ScheduleDateChange[]) => void) {
-    if (!canEdit) return Promise.resolve(false);
+    const isDraftProposal = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (!canEdit && !isDraftProposal) return Promise.resolve(false);
     if (changes.length === 0) return Promise.resolve(true);
     setBarGroupError(null);
     const requested = changes;
     function restoreRequestedPreview(discard = false) {
+      if (isDraftProposal) return;
       const tasks = new Map<number, ScheduleOverride | null>(), categories = new Map<number, ScheduleOverride | null>();
       for (const change of requested) (change.kind === "category" ? categories : tasks).set(change.id,
         !discard && change.previousStart && change.previousEnd ? { start: change.previousStart, end: change.previousEnd } : null);
@@ -2871,9 +3315,11 @@ export function GanttChartView({
     }
     try {
       const context = scheduleContext(categoriesForDisplay, workingDays, holidays);
-      for (const row of context.rows) {
-        const pending = (row.key.startsWith("category:") ? pendingCategoryScheduleOverrides : pendingScheduleOverrides).get(Number(row.key.split(":")[1]));
-        if (pending) { row.start = pending.start; row.end = pending.end; }
+      if (!isDraftProposal) {
+        for (const row of context.rows) {
+          const pending = (row.key.startsWith("category:") ? pendingCategoryScheduleOverrides : pendingScheduleOverrides).get(Number(row.key.split(":")[1]));
+          if (pending) { row.start = pending.start; row.end = pending.end; }
+        }
       }
       changes = linkedScheduleChanges(context, changes);
     } catch (error) {
@@ -2891,6 +3337,29 @@ export function GanttChartView({
     const categories = new Map<number, ScheduleOverride | null>();
     for (const change of changes) {
       (change.kind === "category" ? categories : tasks).set(change.id, change);
+    }
+    if (isDraftProposal) {
+      pushDraftHistory();
+      setDraftCategories(previous => {
+        if (!previous) return previous;
+        const catUpdates = new Map<number, { start: string; end: string }>();
+        const taskUpdates = new Map<number, { start: string; end: string }>();
+        for (const change of changes) {
+          (change.kind === "category" ? catUpdates : taskUpdates).set(change.id, { start: change.start, end: change.end });
+        }
+        return previous.map(cat => {
+          const catChange = catUpdates.get(cat.id);
+          return {
+            ...cat,
+            ...(catChange ? { plannedStartDate: catChange.start, plannedEndDate: catChange.end } : {}),
+            tasks: cat.tasks.map(task => {
+              const taskChange = taskUpdates.get(task.id);
+              return taskChange ? { ...task, plannedStartDate: taskChange.start, plannedEndDate: taskChange.end } : task;
+            }),
+          };
+        });
+      });
+      return Promise.resolve(true);
     }
     updateScheduleOverrides(tasks);
     updateCategoryScheduleOverrides(categories);
@@ -2929,7 +3398,8 @@ export function GanttChartView({
   }
 
   function handleBarSelectionMouseDown(event: React.MouseEvent<HTMLDivElement>) {
-    if (!canEdit || event.button !== 0 || !(event.target instanceof Element)) return;
+    const canDragBars = canEdit || (typeof proposalDraftMode === "boolean" && proposalDraftMode);
+    if (!canDragBars || event.button !== 0 || !(event.target instanceof Element)) return;
     const bar = event.target.closest<SVGGElement>("[data-gantt-row-id]");
     if (bar) cancelBarClick();
     if (!bar) {
@@ -3038,7 +3508,14 @@ export function GanttChartView({
       barJustDraggedRef.current = true;
       window.setTimeout(() => { barJustDraggedRef.current = false; }, 0);
       try {
-        const changes = selectedBarChanges(selected, effectiveTasks, categoriesForDisplay, delta, previousDates);
+        const changes = selectedBarChanges(
+          selected,
+          effectiveTasks,
+          categoriesForDisplay,
+          delta,
+          previousDates,
+          typeof proposalDraftMode === "boolean" && proposalDraftMode
+        );
         flushSync(() => { void persistBarGroup(changes); });
       }
       catch (error) { setBarGroupError(error instanceof Error ? error.message : "Could not move the selected schedules."); }
@@ -3176,18 +3653,18 @@ export function GanttChartView({
     if (endIso < startIso) endIso = startIso;
     const item = categoriesForDisplay.flatMap(category => category.tasks).find(task => task.id === taskId);
     if (!item) return false;
-    const previous = pendingScheduleOverrides.get(taskId);
+    const previous = isForemanPortal ? undefined : pendingScheduleOverrides.get(taskId);
     return Boolean(await persistBarGroup([{ kind: "task", id: taskId, start: startIso, end: endIso,
       previousStart: previous?.start ?? item.plannedStartDate, previousEnd: previous?.end ?? item.plannedEndDate }], onPreview));
   }
 
   function persistDrag(task: GanttTask): boolean {
-    if (!canEdit || !nativeBarDragMoved.current || task.type === "project" || task.id.startsWith(FILLER_ROW_ID_PREFIX)) return false;
+    if (!canEditScheduleDates || !nativeBarDragMoved.current || task.type === "project" || task.id.startsWith(FILLER_ROW_ID_PREFIX)) return false;
     const categoryEntry = categoryById.get(task.id);
     const kind = categoryEntry ? "category" : "task";
     const item = categoryEntry ? categoriesForDisplay.find(row => row.id === categoryEntry.id) : taskById.get(task.id);
-    if (!item || item.id <= 0) return false;
-    const previous = categoryEntry ? pendingCategoryScheduleOverrides.get(item.id) : pendingScheduleOverrides.get(item.id);
+    if (!item || (!isDraftProposalActive && item.id <= 0)) return false;
+    const previous = isForemanPortal ? undefined : (categoryEntry ? pendingCategoryScheduleOverrides.get(item.id) : pendingScheduleOverrides.get(item.id));
     const start = toIsoDate(task.start);
     const end = toIsoDate(trueEndDate(task));
     cancelBarClick();
@@ -3217,7 +3694,7 @@ export function GanttChartView({
     if (endIso < startIso) endIso = startIso;
     const item = categoriesForDisplay.find(category => category.id === categoryId);
     if (!item) return false;
-    const previous = pendingCategoryScheduleOverrides.get(categoryId);
+    const previous = isForemanPortal ? undefined : pendingCategoryScheduleOverrides.get(categoryId);
     return Boolean(await persistBarGroup([{ kind: "category", id: categoryId, start: startIso, end: endIso,
       previousStart: previous?.start ?? item.plannedStartDate, previousEnd: previous?.end ?? item.plannedEndDate }], onPreview));
   }
@@ -3332,7 +3809,21 @@ export function GanttChartView({
   // old color for the full round trip. Same optimistic-override pattern
   // as persistTaskDates — see usePendingOverrides' own doc comment.
   async function handleTaskPriorityEdit(taskId: number, priority: string) {
-    if (!canEdit) return;
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (!canEdit && !isDraft) return;
+    if (isDraft) {
+      pushDraftHistory();
+      const nextPriority = priority as TaskPriority;
+      setDraftCategories((prev) =>
+        prev
+          ? prev.map((cat) => ({
+              ...cat,
+              tasks: cat.tasks.map((task) => (task.id === taskId ? { ...task, priority: nextPriority } : task)),
+            }))
+          : prev
+      );
+      return;
+    }
     setScheduleError(null);
     setPriorityOverride(taskId, priority);
     const result = await queueEdit(() => updateTaskPriority(taskId, projectId, priority));
@@ -3352,7 +3843,16 @@ export function GanttChartView({
     categoryId: number,
     priority: string
   ) {
-    if (!canEdit) return;
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (!canEdit && !isDraft) return;
+    if (isDraft) {
+      pushDraftHistory();
+      const nextPriority = priority as TaskPriority;
+      setDraftCategories((prev) =>
+        prev ? prev.map((cat) => (cat.id === categoryId ? { ...cat, priority: nextPriority } : cat)) : prev
+      );
+      return;
+    }
     setScheduleError(null);
     setCategoryPriorityOverride(categoryId, priority);
     const result = await queueEdit(() => updateCategoryPriority(categoryId, projectId, priority));
@@ -3406,15 +3906,31 @@ export function GanttChartView({
   }
 
   async function handleAddPhase() {
-    if (!canEdit) return;
+    if (!canEditScheduleDates) return;
     setScheduleError(null);
+    if (isDraftProposalActive) {
+      pushDraftHistory();
+      const tempId = --draftTempIdRef.current;
+      const defaultDate = nextWorkingDayOnOrAfter(manilaToday(), workingDays, holidays);
+      const category: CostCategory = {
+        id: tempId, name: "New Task", weight: 0, tasks: [],
+        materialDirectQuantity: 0, materialDirectUnit: null, materialUnitCost: 0,
+        materialDirectAmountOverride: null, categoryMaterialEstimate: 0, materialAssignments: [],
+        plannedStartDate: defaultDate, plannedEndDate: defaultDate, priority: "medium", isMilestone: false,
+        categoryLaborEstimate: 0, categoryEquipmentEstimate: 0, categoryOtherEstimate: 0,
+        estimatedQuantity: 0, unit: null, percentComplete: 0, costsToDate: { ...ZERO_COSTS },
+      };
+      setDraftCategories((prev) => (prev ? [...prev, category] : [category]));
+      setEditingCategoryId(tempId);
+      return;
+    }
     const tempId = --creationSequence.current;
-    const today = manilaToday();
+    const defaultDate = nextWorkingDayOnOrAfter(manilaToday(), workingDays, holidays);
     const category: CostCategory = {
       id: tempId, name: "New Task", weight: 0, tasks: [],
       materialDirectQuantity: 0, materialDirectUnit: null, materialUnitCost: 0,
       materialDirectAmountOverride: null, categoryMaterialEstimate: 0, materialAssignments: [],
-      plannedStartDate: today, plannedEndDate: today, priority: "medium", isMilestone: false,
+      plannedStartDate: defaultDate, plannedEndDate: defaultDate, priority: "medium", isMilestone: false,
       categoryLaborEstimate: 0, categoryEquipmentEstimate: 0, categoryOtherEstimate: 0,
       estimatedQuantity: 0, unit: null, percentComplete: 0, costsToDate: { ...ZERO_COSTS },
     };
@@ -3436,19 +3952,38 @@ export function GanttChartView({
   }
 
   async function handleAddSubtask(categoryId: number) {
-    if (!canEdit) return;
+    if (!canEditScheduleDates) return;
     setScheduleError(null);
     setCollapsedPhaseIds(previous => {
       const next = new Set(previous); next.delete(phaseRowId(categoryId)); return next;
     });
+    if (isDraftProposalActive) {
+      pushDraftHistory();
+      const tempId = --draftTempIdRef.current;
+      const defaultDate = nextWorkingDayOnOrAfter(manilaToday(), workingDays, holidays);
+      const task: CostTask = {
+        id: tempId, categoryId, name: "New Task", estimatedQuantity: 0, unit: null,
+        laborEstimate: 0, materialEstimate: 0, materialDirectQuantity: 0, materialDirectUnit: null,
+        materialUnitCost: 0, materialDirectAmountOverride: null, equipmentEstimate: 0,
+        otherCostEstimate: 0, otherCostItems: [], totalEstimateCost: 0, weight: 0,
+        plannedStartDate: defaultDate, plannedEndDate: defaultDate, predecessorTaskId: null,
+        isMilestone: false, priority: "medium", percentComplete: 0,
+        costsToDate: { ...ZERO_COSTS }, materialAssignments: [],
+      };
+      setDraftCategories((prev) =>
+        prev ? prev.map((cat) => (cat.id === categoryId ? { ...cat, tasks: [...cat.tasks, task] } : cat)) : prev
+      );
+      setEditingTaskId(tempId);
+      return;
+    }
     const tempId = --creationSequence.current;
-    const today = manilaToday();
+    const defaultDate = nextWorkingDayOnOrAfter(manilaToday(), workingDays, holidays);
     const task: CostTask = {
       id: tempId, categoryId, name: "New Task", estimatedQuantity: 0, unit: null,
       laborEstimate: 0, materialEstimate: 0, materialDirectQuantity: 0, materialDirectUnit: null,
       materialUnitCost: 0, materialDirectAmountOverride: null, equipmentEstimate: 0,
       otherCostEstimate: 0, otherCostItems: [], totalEstimateCost: 0, weight: 0,
-      plannedStartDate: today, plannedEndDate: today, predecessorTaskId: null,
+      plannedStartDate: defaultDate, plannedEndDate: defaultDate, predecessorTaskId: null,
       isMilestone: false, priority: "medium", percentComplete: 0,
       costsToDate: { ...ZERO_COSTS }, materialAssignments: [],
     };
@@ -3489,11 +4024,20 @@ export function GanttChartView({
   // back to the *old* name for the whole router.refresh() round trip.
   async function handleCategoryRename(categoryId: number, value: string, previousValue: string) {
     setEditingCategoryId(null);
-    if (!canEdit) return;
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (!canEdit && !isDraft) return;
     const originalId = categoryId;
     const trimmed = value.trim();
     if (!trimmed || trimmed === previousValue) {
       inlineNameDrafts.current.delete(`category:${categoryId}`);
+      return;
+    }
+    if (isDraft) {
+      pushDraftHistory();
+      inlineNameDrafts.current.delete(`category:${categoryId}`);
+      setDraftCategories((prev) =>
+        prev ? prev.map((cat) => (cat.id === categoryId ? { ...cat, name: trimmed } : cat)) : prev
+      );
       return;
     }
     setScheduleError(null);
@@ -3530,11 +4074,25 @@ export function GanttChartView({
   // prop) for the whole round trip before jumping to the new one.
   async function handleTaskRename(taskId: number, value: string, previousValue: string) {
     setEditingTaskId(null);
-    if (!canEdit) return;
+    const isDraft = typeof proposalDraftMode === "boolean" && proposalDraftMode && !canEdit;
+    if (!canEdit && !isDraft) return;
     const originalId = taskId;
     const trimmed = value.trim();
     if (!trimmed || trimmed === previousValue) {
       inlineNameDrafts.current.delete(`task:${taskId}`);
+      return;
+    }
+    if (isDraft) {
+      pushDraftHistory();
+      inlineNameDrafts.current.delete(`task:${taskId}`);
+      setDraftCategories((prev) =>
+        prev
+          ? prev.map((cat) => ({
+              ...cat,
+              tasks: cat.tasks.map((task) => (task.id === taskId ? { ...task, name: trimmed } : task)),
+            }))
+          : prev
+      );
       return;
     }
     setScheduleError(null);
@@ -3562,10 +4120,32 @@ export function GanttChartView({
   }
 
   function handleModalSave(kind: ScheduleModalEdit["kind"], id: number, name: string, form: FormData) {
-    if (!canEdit) return;
-    const token = ++modalEditSequence.current;
+    if (!canEditScheduleDates) return;
     const edit = scheduleModalEdit(kind, id, form);
     setModalSaveError(null);
+    if (isDraftProposalActive) {
+      pushDraftHistory();
+      setDraftCategories((prev) => (prev ? applyScheduleModalEdits(prev, [edit]) : prev));
+      const rawRequests = form.get("draftResourceRequests");
+      if (typeof rawRequests === "string") {
+        try {
+          const parsed = JSON.parse(rawRequests);
+          if (Array.isArray(parsed)) {
+            setDraftResourceRequests((prev) => [
+              ...prev.filter((r) => !(r.targetKind === kind && r.targetId === id)),
+              ...(parsed as ProposedResourceRequest[]),
+            ]);
+          }
+        } catch {
+          // Ignore malformed hidden payload.
+        }
+      }
+      if (kind === "category") setCategoryModal(null);
+      else setTaskModal(null);
+      setHighlightedDraftRequestId(null);
+      return;
+    }
+    const token = ++modalEditSequence.current;
     setModalEdits(current => [...current, { token, edit, pending: true }]);
     if (kind === "category") setCategoryModal(null);
     else setTaskModal(null);
@@ -3641,7 +4221,7 @@ export function GanttChartView({
                 style={{ width: columnWidths[id] }}
               >
                 <span>{COLUMN_LABEL[id]}</span>
-                {!ganttLocked && <ProjectWriteButton
+                {canEditScheduleDates && <ProjectWriteButton
                   type="button"
                   onClick={handleAddPhase}
                   aria-label="Add task"
@@ -3747,10 +4327,10 @@ export function GanttChartView({
           const rowAccent = isFiller ? undefined : category
             ? ganttBarColors(category.id, isGroup ? "summary" : isMilestoneRow ? "milestone" : "standalone").backgroundColor
             : task ? ganttBarColors(task.categoryId, "subtask").backgroundColor : undefined;
-          const canReorder = canEdit && !isFiller && !deleting && !isUndoRedoPending && activeNests.length === 0 && activeOutdents.length === 0;
+          const canReorder = canEditScheduleDates && !isFiller && !deleting && !isUndoRedoPending && activeNests.length === 0 && activeOutdents.length === 0;
           function dropAction(event: React.DragEvent<HTMLDivElement>) {
             const source = draggedRow.current;
-            if (!canReorder || !source || source.id <= 0) return null;
+            if (!canReorder || !source || (!isDraftProposalActive && source.id <= 0)) return null;
             const bounds = event.currentTarget.getBoundingClientRect();
             const after = event.clientY >= bounds.top + bounds.height / 2;
             if (source.kind === "task" && event.clientX < bounds.left + 44) {
@@ -3836,10 +4416,10 @@ export function GanttChartView({
                 style={columnStyles.text}
               >
                 {ganttLocked && !isFiller && <span aria-hidden="true" className="h-full w-3.5 shrink-0" />}
-                {canEdit && !isFiller && (
+                {canEditScheduleDates && !isFiller && (
                   <button
                     type="button"
-                    draggable={savedRowId > 0 && canReorder}
+                    draggable={(isDraftProposalActive ? savedRowId !== 0 : savedRowId > 0) && canReorder}
                     disabled={!canReorder}
                     aria-label={`Reorder ${category?.name ?? task?.name ?? row.name}`}
                     title="Drag to reorder or move into a main task. Use Alt + Up or Down to reorder."
@@ -3893,14 +4473,14 @@ export function GanttChartView({
                     aria-hidden
                     className={`${!isProject ? "ml-4 " : ""}mr-1.5 size-3.5 shrink-0 text-blue-600`}
                   />
-                ) : (isProject ? category : task) ? (
+                ) : canEditScheduleDates && (isProject ? category : task) ? (
                   // Drawn, not the browser's own: square, light gray, and
                   // a small check centered in it (same path as the
                   // progress window's history markers).
                   <span className="relative mr-1.5 size-3.5 shrink-0">
                     <ProjectWriteInput
                       type="checkbox"
-                      disabled={savedRowId < 0}
+                      disabled={!isDraftProposalActive && savedRowId < 0}
                       checked={selectedRowIds.has(row.id)}
                       onChange={() => toggleRowSelected(row.id)}
                       aria-label={`Select ${row.name}`}
@@ -3967,7 +4547,7 @@ export function GanttChartView({
                       isGroup ? "font-bold" : "font-medium"
                     }`}
                   />
-                ) : isProject && category ? (
+                ) : isProject && category && canEditScheduleDates ? (
                   <ProjectWriteButton
                     type="button"
                     onClick={() => setEditingCategoryId(category.id)}
@@ -3982,6 +4562,14 @@ export function GanttChartView({
                         for the whole router.refresh() round trip. */}
                     <span className="truncate">{pendingCategoryNameOverrides.get(category.id) ?? category.name}</span>
                   </ProjectWriteButton>
+                ) : isProject && category ? (
+                  <span
+                    className={`min-w-0 flex-1 truncate ${
+                      isGroup ? "font-bold" : "font-medium"
+                    } ${isMilestoneRow ? "text-blue-600" : "text-zinc-900"}`}
+                  >
+                    {pendingCategoryNameOverrides.get(category.id) ?? category.name}
+                  </span>
                 ) : !isProject && task && !ganttLocked && editingTaskId === task.id ? (
                   // Same inline rename input as a phase's own name above,
                   // just indented to match a task row's own nesting level.
@@ -4023,21 +4611,12 @@ export function GanttChartView({
                       isMilestoneRow ? "" : "ml-4 "
                     }px-1 text-xs font-medium text-zinc-900 outline-1 -outline-offset-1 outline-zinc-400`}
                   />
-                ) : !isProject && task ? (
+                ) : !isProject && task && canEditScheduleDates ? (
                   <ProjectWriteButton
                     type="button"
                     onClick={() => setEditingTaskId(task.id)}
                     title="Click to rename"
                     className={
-                      // Same pl-4 nesting-indent reasoning as the former
-                      // plain span here (phase names sit flush left of
-                      // their own chevron, so an unindented task name
-                      // read as the same hierarchy level instead of
-                      // belonging *under* its phase), now on a button
-                      // since the name itself is clickable-to-rename —
-                      // same convention as a phase's own name button
-                      // just above, not bold since a task row isn't. A
-                      // milestone's name is blue, like its diamond.
                       `flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left font-medium transition ${
                         isMilestoneRow
                           ? "text-blue-600 hover:text-blue-500"
@@ -4045,14 +4624,16 @@ export function GanttChartView({
                       }`
                     }
                   >
-                    {/* pendingNameOverrides' own doc comment (see
-                        usePendingOverrides) — without this, closing the
-                        rename input (editingTaskId clears immediately)
-                        flashed back to the *old* row.name for the whole
-                        router.refresh() round trip before jumping to the
-                        new one. */}
                     <span className="truncate">{pendingNameOverrides.get(task.id) ?? task.name}</span>
                   </ProjectWriteButton>
+                ) : !isProject && task ? (
+                  <span
+                    className={`min-w-0 flex-1 truncate font-medium ${
+                      isMilestoneRow ? "text-blue-600" : "pl-4 text-zinc-900"
+                    }`}
+                  >
+                    {pendingNameOverrides.get(task.id) ?? task.name}
+                  </span>
                 ) : (
                   // Filler rows, or a brand new subtask's own temporary
                   // placeholder id (see handleAddSubtask's own tempId
@@ -4074,7 +4655,7 @@ export function GanttChartView({
                     Delete lives inside each row's own Edit modal (see
                     CategoryForm's/SubtaskForm's own showDeleteButton /
                     built-in Delete button), not a button here. */}
-                {!ganttLocked && (isProject && category ? (
+                {canEditScheduleDates && (isProject && category ? (
                   <>
                     <ProjectWriteButton
                       type="button"
@@ -4087,7 +4668,7 @@ export function GanttChartView({
                     </ProjectWriteButton>
                     {!category.hasTasks && <ProjectWriteButton
                       type="button"
-                      disabled={category.id < 0}
+                      disabled={!isDraftProposalActive && category.id < 0}
                       onClick={() => setCategoryModal(category)}
                       aria-label="Edit category"
                       title="Edit phase"
@@ -4097,12 +4678,10 @@ export function GanttChartView({
                     </ProjectWriteButton>}
                   </>
                 ) : isProject ? null : (
-                  !isProject &&
-                  task &&
                   task && (
                     <ProjectWriteButton
                       type="button"
-                      disabled={task.id < 0}
+                      disabled={!isDraftProposalActive && task.id < 0}
                       onClick={() => setTaskModal(task)}
                       aria-label="Edit task item"
                       title="Edit task"
@@ -4156,7 +4735,7 @@ export function GanttChartView({
                     className="pointer-events-none h-full w-full cursor-pointer border-none bg-transparent px-2 text-xs text-zinc-600 scheme-light"
                   />
                 ) : isFiller ? null : (
-                  <GanttDateInput disabled={!canEdit}
+                  <GanttDateInput disabled={!canEditScheduleDates}
                     // Forces a remount (and so a freshly-evaluated
                     // defaultValue) whenever the underlying date actually
                     // changes — including live, frame-by-frame, while
@@ -4271,7 +4850,7 @@ export function GanttChartView({
                     className="pointer-events-none h-full w-full cursor-pointer border-none bg-transparent px-2 text-xs text-zinc-600 scheme-light"
                   />
                 ) : isFiller ? null : (
-                  <GanttDateInput disabled={!canEdit}
+                  <GanttDateInput disabled={!canEditScheduleDates}
                     // See the matching comment on the Start input above.
                     key={toIsoDate(trueEndDate(row))}
                     type="date"
@@ -4376,7 +4955,7 @@ export function GanttChartView({
                       <>
                         <ProjectWriteSelect
                           key={effectivePriority}
-                          disabled={savedRowId < 0}
+                          disabled={!isDraftProposalActive && savedRowId < 0}
                           defaultValue={effectivePriority}
                           onChange={(e) =>
                             handleCategoryPriorityEdit(
@@ -4427,7 +5006,7 @@ export function GanttChartView({
                       <>
                         <ProjectWriteSelect
                           key={effectivePriority}
-                          disabled={savedRowId < 0}
+                          disabled={!isDraftProposalActive && savedRowId < 0}
                           defaultValue={effectivePriority}
                           onChange={(e) =>
                             handleTaskPriorityEdit(task.id, e.target.value)
@@ -4516,9 +5095,9 @@ export function GanttChartView({
                       categoryWorkerAssignments[category.id] ?? [];
                     const assignedInfo = getAssignedCellDisplay(assignedIds);
                     return (
-                      <ProjectWriteButton
+                      <button
                         type="button"
-                        disabled={savedRowId < 0 || savingAssignments.current.has(`workers:category-${category.id}`)}
+                        disabled={(!isDraftProposalActive && savedRowId < 0) || savingAssignments.current.has(`workers:category-${category.id}`)}
                         onClick={() =>
                           setAssignWorkersModal({
                             kind: "category",
@@ -4529,12 +5108,12 @@ export function GanttChartView({
                           })
                         }
                         title={assignedInfo.title}
-                        className={`h-full w-full cursor-pointer truncate px-2 text-left transition hover:bg-zinc-900 hover:text-white ${
+                        className={`h-full w-full cursor-pointer truncate px-2 text-left transition hover:bg-zinc-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${
                           assignedInfo.hasAssigned ? "text-zinc-700" : "text-zinc-400"
                         }`}
                       >
                         {assignedInfo.label}
-                      </ProjectWriteButton>
+                      </button>
                     );
                   })()}
                 {!isMilestoneRow &&
@@ -4543,9 +5122,9 @@ export function GanttChartView({
                     const assignedIds = taskWorkerAssignments[task.id] ?? [];
                     const assignedInfo = getAssignedCellDisplay(assignedIds);
                     return (
-                      <ProjectWriteButton
+                      <button
                         type="button"
-                        disabled={savedRowId < 0 || savingAssignments.current.has(`workers:task-${task.id}`)}
+                        disabled={(!isDraftProposalActive && savedRowId < 0) || savingAssignments.current.has(`workers:task-${task.id}`)}
                         onClick={() =>
                           setAssignWorkersModal({
                             kind: "task",
@@ -4556,12 +5135,12 @@ export function GanttChartView({
                           })
                         }
                         title={assignedInfo.title}
-                        className={`h-full w-full cursor-pointer truncate px-2 text-left transition hover:bg-zinc-900 hover:text-white ${
+                        className={`h-full w-full cursor-pointer truncate px-2 text-left transition hover:bg-zinc-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${
                           assignedInfo.hasAssigned ? "text-zinc-700" : "text-zinc-400"
                         }`}
                       >
                         {assignedInfo.label}
-                      </ProjectWriteButton>
+                      </button>
                     );
                   })()}
               </div>
@@ -4573,11 +5152,11 @@ export function GanttChartView({
                   const key = task ? `task-${task.id}` : `category-${category!.id}`;
                   const name = task ? task.name : category!.name;
                   const planned = equipmentTracking?.plans.filter((p) => p.itemKey === key) ?? [];
-                  return <ProjectWriteButton type="button" disabled={savedRowId < 0 || savingAssignments.current.has(`equipment:${key}`)} onClick={() => setEquipmentTarget({ key, name })}
-                    title={planned.map((p) => `${p.name} (${p.assetTag})`).join(", ") || "Assign tools & equipment"}
-                    className="h-full w-full cursor-pointer truncate px-2 text-left text-zinc-600 hover:bg-zinc-900 hover:text-white">
-                    {planned.length ? `${planned[0].name}${planned.length > 1 ? ` +${planned.length - 1}` : ""}` : "Assign"}
-                  </ProjectWriteButton>;
+                  return <button type="button" disabled={savedRowId < 0 || savingAssignments.current.has(`equipment:${key}`)} onClick={() => setEquipmentTarget({ key, name })}
+                    title={planned.map((p) => `${p.name} (${p.assetTag})`).join(", ") || (canEdit ? "Assign tools & equipment" : "View assigned equipment")}
+                    className="h-full w-full cursor-pointer truncate px-2 text-left text-zinc-600 hover:bg-zinc-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-50">
+                    {planned.length ? `${planned[0].name}${planned.length > 1 ? ` +${planned.length - 1}` : ""}` : (canEdit ? "Assign" : "None")}
+                  </button>;
                 })()}
               </div>
               <div
@@ -4856,11 +5435,16 @@ export function GanttChartView({
     // Inset in the page's own padding, on the gray content area under
     // the Cost overview card (project-detail-view.tsx).
     <div id="project-schedule-section" className="flex flex-col gap-3">
-      <ProjectAccessProvider canEdit={canEdit}>
+      <ProjectAccessProvider canEdit={canEditScheduleDates}>
       {/* The section's header: its name and counts, and Import with AI. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-baseline gap-3">
-          <h2 className="text-base font-semibold text-zinc-900">Project schedule</h2>
+          <h2 className="text-base font-semibold text-zinc-900">
+            Project schedule
+            {isDraftProposalActive && (
+              <span className="ml-1.5 text-amber-700">(Draft Mode)</span>
+            )}
+          </h2>
           <span className="text-xs text-zinc-400">
             {scheduleCounts.tasks} {scheduleCounts.tasks === 1 ? "task" : "tasks"} ·{" "}
             {scheduleCounts.milestones}{" "}
@@ -4869,15 +5453,17 @@ export function GanttChartView({
           {(savingModalEdit || savingRowOrder) && <span role="status" className="text-xs text-zinc-500">Saving changes…</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setProjectInsightsOpen(true)}
-            title="AI Project Insights"
-            className="ai-rainbow-button flex cursor-pointer items-center gap-2 rounded px-3.5 py-1.5 text-sm font-semibold text-white transition"
-          >
-            <AiSparklesIcon variant="white" className="size-5 shrink-0" />
-            <span>AI Project Insights</span>
-          </button>
+          {!isDraftProposalActive && (
+            <button
+              type="button"
+              onClick={() => setProjectInsightsOpen(true)}
+              title="AI Project Insights"
+              className="ai-rainbow-button flex cursor-pointer items-center gap-2 rounded px-3.5 py-1.5 text-sm font-semibold text-white transition"
+            >
+              <AiSparklesIcon variant="white" className="size-5 shrink-0" />
+              <span>AI Project Insights</span>
+            </button>
+          )}
           {canEdit && <ProjectWriteButton
             type="button"
             onClick={onImportBom}
@@ -4908,13 +5494,48 @@ export function GanttChartView({
           this way, reading as one continuous line rather than a double
           border, same as adjacent bordered rows elsewhere in this
           chart. */}
-      <div className="hidden sm:flex sm:flex-col">
+      <div className={`hidden sm:flex sm:flex-col ${isDraftProposalActive ? "border-2 border-dashed border-zinc-300" : ""}`}>
+        {proposalDraftMode && canProposeBaseline && !baselineView && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <div className="min-w-0">
+              <span className="font-semibold">
+                {editingProposal?.mode === "edit"
+                  ? "Editing pending proposal (Draft mode):"
+                  : editingProposal?.mode === "revise"
+                    ? "Revising rejected proposal (Draft mode):"
+                    : "Propose baseline (Draft mode):"}
+              </span>{" "}
+              Drag, resize, or adjust task dates below. Your live schedule and Baseline 0 stay unchanged until the Project Manager approves.
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDiscardDraftConfirmOpen(true)}
+                className="cursor-pointer rounded border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
+              >
+                Discard draft
+              </button>
+              <button
+                type="button"
+                disabled={draftTotalChangeCount === 0 || (editingProposal !== null && !hasDraftChangesSinceProposalLoad)}
+                onClick={() => setProposalSubmitOpen(true)}
+                className="cursor-pointer rounded bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {editingProposal?.mode === "edit"
+                  ? `Save edits (${draftTotalChangeCount} ${draftTotalChangeCount === 1 ? "change" : "changes"})`
+                  : editingProposal?.mode === "revise"
+                    ? `Resubmit proposal (${draftTotalChangeCount} ${draftTotalChangeCount === 1 ? "change" : "changes"})`
+                    : `Submit proposal (${draftTotalChangeCount} ${draftTotalChangeCount === 1 ? "change" : "changes"})`}
+              </button>
+            </div>
+          </div>
+        )}
         {/* Deliberately just the view menu, Undo/Redo and zoom — a reference
             toolbar image with ~25 icons (text color, cut/copy/paste,
             zoom, print, share, lock, settings, ...) was the original
             ask, but none of those other actions have a real feature
             behind them in this app, so they're not here as decoration. */}
-        <div data-gantt-toolbar className="sticky top-0 z-30 flex flex-wrap items-center gap-1.5 border border-zinc-200 bg-zinc-50 px-3 py-2">
+        <div data-gantt-toolbar className={`sticky top-0 z-30 flex flex-wrap items-center gap-1.5 bg-zinc-50 px-3 py-2 ${isDraftProposalActive ? "border-b border-zinc-200" : "border border-zinc-200"}`}>
           <ViewMenu
             views={SCHEDULE_VIEWS}
             value={scheduleView}
@@ -4940,31 +5561,33 @@ export function GanttChartView({
             </button>
           ))}
           {!calendarView && <div className="mx-1.5 h-6 w-px bg-zinc-200" />}
-          <ProjectWriteButton
-            type="button"
-            onClick={handleUndo}
-            disabled={!!savedBaseline || (!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo)) || savingSharedCost || savingHierarchy}
-            aria-label="Undo"
-            title="Undo last action (Ctrl+Z)"
-            aria-busy={isUndoRedoPending}
-            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-          >
-            <Undo2 className="size-4" />
-          </ProjectWriteButton>
-          <ProjectWriteButton
-            type="button"
-            onClick={handleRedo}
-            disabled={!!savedBaseline || (!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo)) || savingSharedCost || savingHierarchy}
-            aria-label="Redo"
-            title="Redo last action (Ctrl+Y)"
-            aria-busy={isUndoRedoPending}
-            className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-          >
-            <Redo2 className="size-4" />
-          </ProjectWriteButton>
+          {(!isForemanPortal || isDraftProposalActive) && <>
+            <ProjectWriteButton
+              type="button"
+              onClick={handleUndo}
+              disabled={isDraftProposalActive ? draftUndoStack.length === 0 : (!!savedBaseline || (!historyReady && !previewHistory.canUndo) || (!previewHistory.canUndo && (previewHistory.complete || !effectiveCanUndo)) || savingSharedCost || savingHierarchy)}
+              aria-label="Undo"
+              title="Undo last action (Ctrl+Z)"
+              aria-busy={isUndoRedoPending}
+              className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
+            >
+              <Undo2 className="size-4" />
+            </ProjectWriteButton>
+            <ProjectWriteButton
+              type="button"
+              onClick={handleRedo}
+              disabled={isDraftProposalActive ? draftRedoStack.length === 0 : (!!savedBaseline || (!historyReady && !previewHistory.canRedo) || (!previewHistory.canRedo && (previewHistory.complete || !effectiveCanRedo)) || savingSharedCost || savingHierarchy)}
+              aria-label="Redo"
+              title="Redo last action (Ctrl+Y)"
+              aria-busy={isUndoRedoPending}
+              className="cursor-pointer rounded p-2 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
+            >
+              <Redo2 className="size-4" />
+            </ProjectWriteButton>
+          </>}
           {historyError && <span role="status" className="ml-2 text-xs text-red-600">{historyError}</span>}
           </>}
-          {!calendarView && !baselineView && <button
+          {!calendarView && !baselineView && !isDraftProposalActive && <button
             type="button"
             aria-label={ganttLocked ? "Unlock Gantt chart" : "Lock Gantt chart"}
             title={ganttLocked ? "Unlock Gantt chart to edit" : "Lock Gantt chart to prevent accidental changes"}
@@ -4979,7 +5602,7 @@ export function GanttChartView({
             hidden={new Set(hiddenColumns)} onToggle={toggleColumn} />}
           {!baselineView && <div ref={setBaselineControlsElement} className="contents" />}
           {!baselineView && savedBaseline && <div className="flex items-center gap-2 whitespace-nowrap text-xs text-zinc-500">
-            <button type="button" onClick={() => setBaselineDetails(savedBaseline)} aria-label={`View ${savedBaseline.name} details`} title="View baseline details" className="cursor-pointer text-zinc-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400">{savedBaseline.name}</button>
+            <button type="button" onClick={() => setBaselineDetails(savedBaseline)} aria-label={`View ${savedBaseline.name} details`} title="View baseline details" className="cursor-pointer rounded border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400">{savedBaseline.name}</button>
             <span aria-hidden="true" className="text-zinc-300">|</span>
             <span>Saved {new Date(savedBaseline.created_at).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} by <span className="font-semibold text-zinc-700">{savedBaseline.creator_name || "Unknown user"}</span></span>
           </div>}
@@ -5011,15 +5634,47 @@ export function GanttChartView({
             Show critical path
           </label>}
           {!calendarView && !baselineView && showCriticalPath && criticalPath?.error && <span role="status" className="text-xs text-amber-700">{criticalPath.error}</span>}
-          {!baselineView && <button type="button" onClick={() => setBaselinesOpen(true)} aria-haspopup="dialog" className="shrink-0 cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900">Set baseline</button>}
+          {!baselineView && (
+            <button
+              type="button"
+              onClick={() => setProposalsOpen(true)}
+              aria-haspopup="dialog"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+            >
+              Proposals
+              {pendingProposalCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-none border border-zinc-200 bg-zinc-100 px-1.5 text-xs font-semibold text-zinc-700 tabular-nums">
+                  {pendingProposalCount}
+                </span>
+              )}
+            </button>
+          )}
+          {!baselineView && (isForemanPortal ? (
+            canProposeBaseline && !proposalDraftMode && (
+              <button
+                type="button"
+                onClick={enterProposalDraft}
+                className="shrink-0 cursor-pointer rounded border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
+              >
+                Propose baseline
+              </button>
+            )
+          ) : (
+            <button type="button" onClick={() => setBaselinesOpen(true)} aria-haspopup="dialog" className="shrink-0 cursor-pointer rounded border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900">Set baseline</button>
+          ))}
           </div>
         </div>
 
         <BaselineComparisonView key={projectId} projectId={projectId} initialBaselines={initialBaselines} hasScheduleRows={categoriesForDisplay.length > 0} visible={baselineView} manageOpen={baselinesOpen} onManageClose={() => setBaselinesOpen(false)}
           onBaselinesChange={onBaselinesChange}
+          onRestored={() => {
+            clearHistoryOverrides();
+            previewHistory.invalidate();
+            router.refresh();
+          }}
           controlsContainer={baselineControlsElement}
           viewedBaseline={savedBaseline} onViewBaseline={baseline => { cancelBarClick(); setViewedBaseline(baseline); setScheduleView("gantt"); }}
-          canSave={canRecordProgress} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending} />
+          canSave={canEdit} busy={savingBarGroup || savingSharedCost || savingHierarchy || savingRowOrder || deleting || isUndoRedoPending} />
         {assignmentError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{assignmentError}</p>}
         {barGroupError && <p role="alert" className="border-x border-b border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{barGroupError}</p>}
         {/* Always the real chart, even with zero phases yet — a plain
@@ -5110,7 +5765,7 @@ export function GanttChartView({
               // worked fine on its own. overflow-x-clip closes this off
               // without reopening the sticky-trapping problem `hidden`
               // caused.
-              className="isolate overflow-x-clip border border-zinc-200 bg-white"
+              className={`isolate overflow-x-clip bg-white ${isDraftProposalActive ? "" : "border border-zinc-200"}`}
             >
             <div
               ref={chartWrapRef}
@@ -5242,19 +5897,25 @@ export function GanttChartView({
       </div>
 
       <Modal open={baselineDetails !== null} onClose={() => setBaselineDetails(null)} title={baselineDetails?.name ?? "Baseline"} icon={<StickyNote className="size-5" />}>
-        {baselineDetails && <div className="flex flex-col gap-5 text-sm text-zinc-700">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3">
-            <dt className="text-zinc-500">Saved</dt>
-            <dd>{new Date(baselineDetails.created_at).toLocaleString("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</dd>
-            <dt className="text-zinc-500">Set by</dt>
-            <dd>{baselineDetails.creator_name || "Unknown user"}</dd>
-          </dl>
-          <section className="-mx-6 border-t border-zinc-200 px-6 pt-4">
-            <h3 className="mb-2 font-semibold text-zinc-800">Notes</h3>
-            <p className="whitespace-pre-wrap break-words">{baselineDetails.reason || "No notes recorded."}</p>
-          </section>
-
-        </div>}
+        {baselineDetails && (
+          <BaselineDetailsContent
+            baseline={baselineDetails}
+            baselineZero={latestBaselineSlot(initialBaselines.baselines ?? [], 0)}
+            linkedProposal={
+              proposals.find(
+                (p) =>
+                  p.baseline_id === baselineDetails.id ||
+                  (p.baseline_id == null &&
+                    p.status === "approved" &&
+                    p.slot === baselineDetails.slot)
+              ) ?? null
+            }
+            categories={categories}
+            workers={workers}
+            taskWorkerAssignments={taskWorkerAssignments}
+            categoryWorkerAssignments={categoryWorkerAssignments}
+          />
+        )}
         <ModalFooter>
           <button type="button" onClick={() => setBaselineDetails(null)} className="cursor-pointer rounded border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 hover:bg-zinc-50">Close</button>
         </ModalFooter>
@@ -5309,6 +5970,19 @@ export function GanttChartView({
       />
 
       <ConfirmDialog
+        open={discardDraftConfirmOpen}
+        title="Discard draft proposal?"
+        message={
+          draftTotalChangeCount > 0
+            ? `You have ${draftTotalChangeCount} unsaved draft ${draftTotalChangeCount === 1 ? "change" : "changes"}. Discarding will clear all draft schedule edits, worker updates, and material or equipment requests. This can't be undone.`
+            : "Exit Draft Mode and discard this draft proposal?"
+        }
+        confirmLabel="Discard draft"
+        onConfirm={discardProposalDraft}
+        onCancel={() => setDiscardDraftConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
         open={pendingDelete !== null}
         title={
           pendingDelete?.kind === "selection"
@@ -5336,13 +6010,20 @@ export function GanttChartView({
 
       <Modal
         open={categoryModal !== null}
-        onClose={() => setCategoryModal(null)}
+        onClose={() => {
+          setCategoryModal(null);
+          setHighlightedDraftRequestId(null);
+        }}
         title={categoryModal ? `Edit ${categoryModal.name}` : "Edit Phase"}
       >
         {categoryModal && (
           <CategoryForm
+            key={categoryModal.id}
             projectId={projectId}
             assignedWorkers={workers.filter(worker => (categoryWorkerAssignments[categoryModal.id] ?? []).includes(worker.id))}
+            proposalDraftMode={isDraftProposalActive}
+            draftResourceRequests={draftResourceRequests.filter(r => r.targetKind === "category" && r.targetId === categoryModal.id)}
+            highlightedRequestId={highlightedDraftRequestId}
             projectCategories={categoriesForDisplay}
             category={{
               ...categoryModal,
@@ -5371,21 +6052,94 @@ export function GanttChartView({
                 { taskIds: [], categoryIds: [categoryModal.id] }
               )
             }
-            onSuccess={() => setCategoryModal(null)}
+            onSuccess={() => {
+              setCategoryModal(null);
+              setHighlightedDraftRequestId(null);
+            }}
             onSave={form => handleModalSave("category", categoryModal.id, categoryModal.name, form)}
           />
         )}
       </Modal>
 
+      <SubmitBaselineProposalModal
+        open={proposalSubmitOpen}
+        projectId={projectId}
+        changes={draftProposal?.changes ?? []}
+        draftSnapshot={draftProposal?.snapshot ?? null}
+        editingProposal={editingProposal}
+        onSelectResourceRequest={(req) => {
+          setProposalSubmitOpen(false);
+          setHighlightedDraftRequestId(req.id);
+          if (req.targetKind === "task") {
+            const targetTask = categoriesForDisplay
+              .flatMap((c) => c.tasks)
+              .find((t) => t.id === req.targetId);
+            if (targetTask) setTaskModal(targetTask);
+          } else {
+            const targetCat = categoriesForDisplay.find((c) => c.id === req.targetId);
+            if (targetCat) {
+              setCategoryModal({
+                id: targetCat.id,
+                name: targetCat.name,
+                hasTasks: targetCat.tasks.length > 0,
+                isMilestone: targetCat.isMilestone,
+              });
+            }
+          }
+        }}
+        onClose={() => setProposalSubmitOpen(false)}
+        onSubmitted={(created) => {
+          setProposals((prev) => [
+            created,
+            ...prev.filter((p) => p.id !== created.id && p.slot !== created.slot),
+          ]);
+          discardProposalDraft();
+          setProposalsOpen(true);
+        }}
+      />
+
+      <BaselineProposalsModal
+        open={proposalsOpen}
+        projectId={projectId}
+        proposals={proposals}
+        loading={proposalsLoading}
+        canReview={canRecordProgress && !isForemanPortal}
+        canPropose={canProposeBaseline}
+        initialProposalId={initialProposalId}
+        onEditProposal={(proposal) => loadProposalIntoDraft(proposal, "edit")}
+        onReviseProposal={(proposal) => loadProposalIntoDraft(proposal, "revise")}
+        onClose={() => {
+          setProposalsOpen(false);
+          setInitialProposalId(null);
+        }}
+        onUpdated={(updated) => {
+          setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        }}
+        onApprovedBaseline={(baseline) => {
+          if (baseline && onBaselinesChange) {
+            const current = initialBaselines.baselines ?? [];
+            onBaselinesChange([baseline, ...current.filter((b) => b.slot !== baseline.slot)]);
+          }
+          router.refresh();
+        }}
+      />
+
       <Modal
         open={taskModal !== null}
-        onClose={() => setTaskModal(null)}
+        onClose={() => {
+          setTaskModal(null);
+          setHighlightedDraftRequestId(null);
+        }}
         title={taskModal ? `Edit ${taskModal.name}` : "Edit Task"}
       >
         {taskModal && (
           <SubtaskForm
+            key={taskModal.id}
             projectId={projectId}
             assignedWorkers={workers.filter(worker => (taskWorkerAssignments[taskModal.id] ?? []).includes(worker.id))}
+            proposalDraftMode={isDraftProposalActive}
+            draftResourceRequests={draftResourceRequests.filter(r => r.targetKind === "task" && r.targetId === taskModal.id)}
+            highlightedRequestId={highlightedDraftRequestId}
             projectCategories={categoriesForDisplay}
             categoryId={taskModal.categoryId}
             task={taskModal}
@@ -5407,7 +6161,10 @@ export function GanttChartView({
                 { taskIds: [taskModal.id], categoryIds: [] }
               )
             }
-            onSuccess={() => setTaskModal(null)}
+            onSuccess={() => {
+              setTaskModal(null);
+              setHighlightedDraftRequestId(null);
+            }}
             onSave={form => handleModalSave("task", taskModal.id, taskModal.name, form)}
           />
         )}
@@ -5416,10 +6173,11 @@ export function GanttChartView({
       <Modal
         open={assignWorkersModal !== null}
         onClose={() => setAssignWorkersModal(null)}
-        title="Assign Workers"
+        title={canEditScheduleDates ? "Assign Workers" : "Assigned Workers"}
       >
         {assignWorkersModal && assignWorkersModal.kind === "task" && (
           <AssignWorkersModalContent
+            readOnly={!canEditScheduleDates}
             rowName={assignWorkersModal.name}
             startDate={assignWorkersModal.start}
             endDate={assignWorkersModal.end}
@@ -5439,6 +6197,7 @@ export function GanttChartView({
         )}
         {assignWorkersModal && assignWorkersModal.kind === "category" && (
           <AssignWorkersModalContent
+            readOnly={!canEditScheduleDates}
             rowName={assignWorkersModal.name}
             startDate={assignWorkersModal.start}
             endDate={assignWorkersModal.end}
@@ -5458,8 +6217,8 @@ export function GanttChartView({
         )}
       </Modal>
 
-      <Modal open={equipmentTarget !== null} onClose={() => setEquipmentTarget(null)} title={equipmentTarget ? `Assign Equipment — ${equipmentTarget.name}` : "Assign Equipment"}>
-        {equipmentTarget && <EquipmentTrackingPanel key={equipmentTarget.key} projectId={projectId} itemKey={equipmentTarget.key} initialData={equipmentTracking} onClose={() => setEquipmentTarget(null)} onSubmit={(plans, save) => {
+      <Modal open={equipmentTarget !== null} onClose={() => setEquipmentTarget(null)} title={equipmentTarget ? `${canEdit ? "Assign Equipment" : "Assigned Equipment"} — ${equipmentTarget.name}` : "Assigned Equipment"}>
+        {equipmentTarget && <EquipmentTrackingPanel key={equipmentTarget.key} readOnly={!canEdit} projectId={projectId} itemKey={equipmentTarget.key} initialData={equipmentTracking} onClose={() => setEquipmentTarget(null)} onSubmit={(plans, save) => {
           const update = { key: equipmentTarget.key, plans };
           setEquipmentTarget(null);
           saveAssignment(`equipment:${update.key}`, () => previewEquipmentPlans(update), save,

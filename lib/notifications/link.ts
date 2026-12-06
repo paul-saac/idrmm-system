@@ -3,6 +3,13 @@ import type { AppNotification } from "./actions";
 export function notificationLink(basePath: string, notification: AppNotification) {
   const root = `${basePath}/projects/${notification.projectId}`;
   if (notification.kind === "baseline_saved") return `${root}?tab=overview&baseline=${notification.itemId}`;
+  if (
+    notification.kind === "baseline_proposal_submitted" ||
+    notification.kind === "baseline_proposal_approved" ||
+    notification.kind === "baseline_proposal_rejected"
+  ) {
+    return `${root}?tab=overview&proposal=${notification.itemId}`;
+  }
   if ((notification.kind === "safety_incident" || notification.kind === "incident_closed")) return `${root}?incident=${notification.itemId}`;
   if (notification.itemKind === "material_stock") return `${root}?tab=materials&stockNotice=${notification.id}`;
   if (notification.kind === "sheet_submitted") return `${root}?tab=overview&sheet=${notification.itemId}`;

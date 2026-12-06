@@ -40,6 +40,7 @@ export function AssignWorkersModalContent({
   assignedWorkerIds,
   groups = [],
   defaultWorkerIds = [],
+  readOnly = false,
   onSave,
   onClose,
 }: {
@@ -47,6 +48,7 @@ export function AssignWorkersModalContent({
    * they're all already picked, takes them off). */
   groups?: MemberGroup[];
   defaultWorkerIds?: number[];
+  readOnly?: boolean;
   /** The task or category name shown in this modal's own intro line —
    * "Assign workers to <rowName>." */
   rowName: string;
@@ -85,7 +87,7 @@ export function AssignWorkersModalContent({
   );
 
   function toggle(workerId: number) {
-    if (!workerIds.has(workerId) || pending) return;
+    if (readOnly || !workerIds.has(workerId) || pending) return;
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(workerId)) {
@@ -180,7 +182,7 @@ export function AssignWorkersModalContent({
             )}
           </div>
 
-          {crews.length > 0 && (
+          {!readOnly && crews.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-zinc-500">Groups</span>
               <div className="flex flex-wrap gap-2">
@@ -222,11 +224,11 @@ export function AssignWorkersModalContent({
                   return (
                     <label
                       key={worker.id}
-                      className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm text-zinc-700 transition hover:bg-zinc-50"
+                      className={`flex items-center gap-2.5 rounded px-2 py-1.5 text-sm text-zinc-700 transition ${readOnly ? "cursor-default" : "cursor-pointer hover:bg-zinc-50"}`}
                     >
                       <span className="relative inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center">
                         <input type="checkbox" checked={selected.has(worker.id)}
-                          disabled={pending}
+                          disabled={pending || readOnly}
                           onChange={() => toggle(worker.id)} aria-label={`Select ${worker.fullName}`}
                           className="peer m-0 block h-[14px] w-[14px] shrink-0 cursor-pointer appearance-none rounded-[2px] border border-zinc-300 bg-white p-0 transition-colors checked:border-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-200 focus-visible:outline-none disabled:cursor-default" />
                         <span className="pointer-events-none absolute left-[4px] top-[4px] block h-[6px] w-[6px] rounded-[1px] bg-zinc-900 opacity-0 peer-checked:opacity-100" />
@@ -257,10 +259,10 @@ export function AssignWorkersModalContent({
           onClick={onClose}
           className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
         >
-          Cancel
+          {readOnly ? "Close" : "Cancel"}
         </button>
         {/* The Team page is the admin's alone — members are added there. */}
-        {isAdmin && (
+        {!readOnly && isAdmin && (
           <Link
             href="/admin/team"
             className="flex cursor-pointer items-center gap-1.5 rounded border border-zinc-200 px-3 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
@@ -269,14 +271,16 @@ export function AssignWorkersModalContent({
             Add Members
           </Link>
         )}
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={pending}
-          className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {pending ? "Saving..." : "Save"}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={pending}
+            className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {pending ? "Saving..." : "Save"}
+          </button>
+        )}
       </ModalFooter>
     </div>
   );

@@ -16,6 +16,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = "Delete",
+  confirmVariant = "danger",
   pendingLabel = "Deleting...",
   pending = false,
   error,
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirmLabel?: string;
+  confirmVariant?: "danger" | "primary";
   pendingLabel?: string;
   pending?: boolean;
   error?: string | null;
@@ -56,7 +58,11 @@ export function ConfirmDialog({
             onClick={onConfirm}
             disabled={pending}
             aria-busy={pending}
-            className="inline-flex items-center justify-center gap-2 cursor-pointer rounded bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className={`inline-flex items-center justify-center gap-2 cursor-pointer rounded px-4 py-2 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              confirmVariant === "primary"
+                ? "bg-zinc-900 hover:bg-zinc-800"
+                : "bg-red-600 hover:bg-red-700"
+            }`}
           >
             {pending && <Loader2 aria-hidden className="size-4 animate-spin" />}
             {pending ? pendingLabel : confirmLabel}

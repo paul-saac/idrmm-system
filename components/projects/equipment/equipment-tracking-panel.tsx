@@ -82,7 +82,9 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
   return <section className="flex flex-col gap-4">
     <EquipmentConflictDialog conflict={conflict} onClose={() => setConflict(null)} />
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      <p className="text-sm text-zinc-500">Assign company tools and equipment to this task.</p>
+      <p className="text-sm text-zinc-500">
+        {readOnly ? "View assigned company tools and equipment for this task (read-only)." : "Assign company tools and equipment to this task."}
+      </p>
       <div className="relative">
         <Search
           aria-hidden
@@ -145,11 +147,11 @@ export function EquipmentTrackingPanel({ projectId, itemKey, readOnly = false, i
       {plans.filter((p) => !data.equipment.some((e) => e.id === p.equipmentId)).map((p) => <div key={p.equipmentId} className="flex items-center justify-between text-sm">
         <span>{p.name} ({p.assetTag}) — {selectedIds.includes(p.equipmentId) ? "unavailable" : "removal pending"}</span><button type="button" className={button} disabled={pending || readOnly} onClick={() => togglePlan(p.equipmentId)}>{selectedIds.includes(p.equipmentId) ? "Remove plan" : "Keep plan"}</button>
       </div>)}
-    {!readOnly && <ModalFooter>
+    <ModalFooter>
       <div className="flex justify-end gap-3">
-        <button type="button" className={button} disabled={pending} onClick={onClose}>Cancel</button>
-        <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={pending} onClick={() => savePlans()}>{pending ? "Saving…" : "Save"}</button>
+        <button type="button" className={button} disabled={pending} onClick={onClose}>{readOnly ? "Close" : "Cancel"}</button>
+        {!readOnly && <button type="button" className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={pending} onClick={() => savePlans()}>{pending ? "Saving…" : "Save"}</button>}
       </div>
-    </ModalFooter>}
+    </ModalFooter>
   </section>;
 }

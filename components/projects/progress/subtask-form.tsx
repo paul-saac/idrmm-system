@@ -16,6 +16,8 @@ import type { CostCategory, TaskMaterialAssignment } from "@/lib/cost-estimate/d
 import { TaskDependenciesFields } from "@/components/projects/progress/task-dependencies-fields";
 import { TaskWeatherFields } from "./task-weather-fields";
 import { AssignedWorkforceTable } from "./assigned-workforce-table";
+import { DraftResourceRequestFields } from "./draft-resource-request-fields";
+import type { ProposedResourceRequest } from "@/lib/cost-estimate/baseline-proposal-actions";
 import type { Worker } from "@/lib/workers/data";
 
 const initialState: CostEstimateActionState = {};
@@ -66,6 +68,9 @@ export function SubtaskForm({
   siblingTasks,
   projectCategories,
   assignedWorkers = [],
+  proposalDraftMode = false,
+  draftResourceRequests = [],
+  highlightedRequestId,
   onRequestDelete,
   onSuccess,
   onSave,
@@ -87,6 +92,9 @@ export function SubtaskForm({
   siblingTasks: { id: number; name: string; predecessorTaskId: number | null }[];
   projectCategories?: CostCategory[];
   assignedWorkers?: Worker[];
+  proposalDraftMode?: boolean;
+  draftResourceRequests?: ProposedResourceRequest[];
+  highlightedRequestId?: string | null;
   /** Closes this modal and opens the Material Breakdown modal with this
    * task's own row highlighted — undefined in create mode (nothing to
    * highlight yet), same "edit mode only" gating Delete already uses. */
@@ -187,8 +195,8 @@ export function SubtaskForm({
         </div>}
 
         {isEdit && (
-          <div className="-mx-6 flex flex-col gap-3 border-t border-zinc-200 px-6">
-            <div className="-mx-6 flex items-center justify-between border-b border-zinc-200 px-6 py-4">
+          <div className="-mx-6 flex flex-col gap-3 border-t border-zinc-200 px-6 pb-5">
+            <div className="-mx-6 flex items-center justify-between border-b border-zinc-200 bg-zinc-100 px-6 py-4">
               <h3 className="text-sm font-medium text-zinc-900">
                 Assigned Resources
               </h3>
@@ -240,6 +248,16 @@ export function SubtaskForm({
             )}
             <AssignedWorkforceTable workers={assignedWorkers} />
           </div>
+        )}
+
+        {isEdit && proposalDraftMode && (
+          <DraftResourceRequestFields
+            targetKind="task"
+            targetId={task.id}
+            targetName={task.name}
+            initialRequests={draftResourceRequests}
+            highlightedRequestId={highlightedRequestId}
+          />
         )}
       </form>
 

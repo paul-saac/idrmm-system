@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ChartGantt, Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { clearScheduleBaseline, listScheduleBaselines, saveScheduleBaseline } from "@/lib/cost-estimate/baseline-actions";
+import { clearScheduleBaseline, listScheduleBaselines, restoreScheduleBaseline, saveScheduleBaseline } from "@/lib/cost-estimate/baseline-actions";
 import { baselineComparison, baselineComparisonTimeline, baselineComparisonZooms, baselineDay, baselineSlotName, latestBaselineSlot, type BaselineComparisonZoom, type BaselineRow, type ScheduleBaseline } from "@/lib/cost-estimate/baseline-model";
 
 const dateLabel = (date: string | null | undefined) => date ? new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "Not scheduled";
@@ -24,13 +24,14 @@ function initialSelection(records: ScheduleBaseline[] = []) {
  return first ? [first.id] : [];
 }
 
-export function BaselineComparisonView({ projectId, initialBaselines, hasScheduleRows, visible, manageOpen, onManageClose, canSave, busy, controlsContainer, viewedBaseline, onViewBaseline, onBaselinesChange }: {
+export function BaselineComparisonView({ projectId, initialBaselines, hasScheduleRows, visible, manageOpen, onManageClose, canSave, busy, controlsContainer, viewedBaseline, onViewBaseline, onBaselinesChange, onRestored }: {
  projectId: number; hasScheduleRows: boolean; visible: boolean; manageOpen: boolean; onManageClose: () => void;
  initialBaselines: Awaited<ReturnType<typeof listScheduleBaselines>>;
  canSave: boolean; busy: boolean;
  controlsContainer: HTMLElement | null;
  viewedBaseline: ScheduleBaseline | null; onViewBaseline: (baseline: ScheduleBaseline | null) => void;
  onBaselinesChange?: (records: ScheduleBaseline[]) => void;
+ onRestored?: () => void;
 }) {
  const [records, setRecords] = useState<ScheduleBaseline[]>(initialBaselines.baselines ?? []);
  const [loadedProject, setLoadedProject] = useState<number | null>(initialBaselines.baselines ? projectId : null);
@@ -43,6 +44,10 @@ export function BaselineComparisonView({ projectId, initialBaselines, hasSchedul
  const [clearing, setClearing] = useState(false);
  const [clearError, setClearError] = useState("");
  const clearPending = useRef(false);
+ const [restoreTarget, setRestoreTarget] = useState<ScheduleBaseline | null>(null);
+ const [restoring, setRestoring] = useState(false);
+ const [restoreError, setRestoreError] = useState("");
+ const restorePending = useRef(false);
  const [zoom, setZoom] = useState<BaselineComparisonZoom>("Month");
  const timelineScroll = useRef<HTMLDivElement>(null);
  const [detail, setDetail] = useState<string | null>(null);
@@ -127,6 +132,17 @@ export function BaselineComparisonView({ projectId, initialBaselines, hasSchedul
   } catch { setClearError("Could not clear the baseline. Please try again."); }
   finally { clearPending.current = false; setClearing(false); }
  }
+ async function restore() {
+  if (!restoreTarget || !canSave || busy || restorePending.current) return;
+  restorePending.current = true; setRestoring(true); setRestoreError("");
+  try {
+   const result = await restoreScheduleBaseline(projectId, restoreTarget.slot!, restoreTarget.id);
+   if (result.error) { setRestoreError(result.error); return; }
+   if (!result.restored) { setRestoreError("Could not restore the baseline. Please try again."); return; }
+   setRestoreTarget(null); onManageClose(); onRestored?.();
+  } catch { setRestoreError("Could not restore the baseline. Please try again."); }
+  finally { restorePending.current = false; setRestoring(false); }
+ }
  function track(row: BaselineRow | undefined, label: string, color: string, key: string) {
   const start = row?.start ? baselineDay(row.start) : NaN;
   const end = row?.end ? baselineDay(row.end) : NaN;
@@ -198,7 +214,7 @@ export function BaselineComparisonView({ projectId, initialBaselines, hasSchedul
     </div>)}
    </div></div>}
   </section>}
-  <Modal open={manageOpen && !clearTarget} onClose={() => !saving && onManageClose()} title="Set baseline" icon={<ChartGantt className="size-5" />}>
+  <Modal open={manageOpen && !clearTarget && !restoreTarget} onClose={() => !saving && !restoring && onManageClose()} title="Set baseline" icon={<ChartGantt className="size-5" />}>
    <div className="flex flex-col gap-5">
      <label className="flex flex-col gap-1.5 text-sm font-medium text-zinc-900">{canSave ? "Set baseline" : "Baseline"}
       <span className="relative block min-w-0">
@@ -219,8 +235,12 @@ export function BaselineComparisonView({ projectId, initialBaselines, hasSchedul
     {error && <p role="alert" className="text-sm text-red-600">{error} <button type="button" onClick={()=>setRetry(value=>value+1)} className="underline">Retry</button></p>}
 
    </div>
-   <ModalFooter>{canSave && <button type="button" disabled={!savedSlot || saving || busy || loadedProject!==projectId} onClick={() => { if (savedSlot) { setClearError(""); setClearTarget(savedSlot); } }} className="mr-auto cursor-pointer rounded border border-red-200 px-3 py-2 text-sm text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Clear baseline</button>}<button type="button" onClick={onManageClose} disabled={saving} className="cursor-pointer rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>{canSave && <button type="submit" form={`baseline-save-${projectId}`} disabled={saving||busy||loadedProject!==projectId||!!error||!reason.trim()||!hasScheduleRows} className="flex cursor-pointer items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60">{saving?<LoaderCircle className="size-4 animate-spin" />:<Check className="size-4" />} {saving?"Saving…":"Save baseline"}</button>}</ModalFooter>
+   <ModalFooter>{canSave && <div className="mr-auto flex items-center gap-2"><button type="button" disabled={!savedSlot || saving || restoring || busy || loadedProject!==projectId} onClick={() => { if (savedSlot) { setClearError(""); setClearTarget(savedSlot); } }} className="cursor-pointer rounded border border-red-200 px-3 py-2 text-sm text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">Clear baseline</button><button type="button" disabled={!savedSlot || saving || restoring || busy || loadedProject!==projectId} onClick={() => { if (savedSlot) { setRestoreError(""); setRestoreTarget(savedSlot); } }} className="cursor-pointer rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50">Restore to live schedule</button></div>}<button type="button" onClick={onManageClose} disabled={saving || restoring} className="cursor-pointer rounded border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>{canSave && <button type="submit" form={`baseline-save-${projectId}`} disabled={saving||restoring||busy||loadedProject!==projectId||!!error||!reason.trim()||!hasScheduleRows} className="flex cursor-pointer items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60">{saving?<LoaderCircle className="size-4 animate-spin" />:<Check className="size-4" />} {saving?"Saving…":"Save baseline"}</button>}</ModalFooter>
   </Modal>
+  <ConfirmDialog open={!!restoreTarget} title={`Restore ${restoreTarget ? baselineSlotName(restoreTarget.slot!) : "baseline"} to live schedule?`}
+   message={`This restores the saved dates and dependencies from ${restoreTarget ? baselineSlotName(restoreTarget.slot!) : "this baseline"} back onto the live project schedule. All saved baselines and progress logs are kept, and you can undo this action in the Gantt toolbar.`}
+   confirmLabel="Restore baseline" pendingLabel="Restoring..." pending={restoring} error={restoreError}
+   onConfirm={restore} onCancel={() => { if (!restorePending.current) { setRestoreTarget(null); setRestoreError(""); } }} />
   <ConfirmDialog open={!!clearTarget} title={`Clear ${clearTarget ? baselineSlotName(clearTarget.slot!) : "baseline"}?`}
    message={`This clears the saved schedule in ${clearTarget ? baselineSlotName(clearTarget.slot!) : "this slot"} for the entire project. Other baseline slots, current task dates and actual logs are kept.${clearTarget?.slot === 0 ? " Delay assessment and completion forecasts will be unavailable until Baseline 0 is saved again." : ""}`}
    confirmLabel="Clear baseline" pendingLabel="Clearing..." pending={clearing} error={clearError}

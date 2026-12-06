@@ -16,6 +16,8 @@ import type { CostCategory, TaskMaterialAssignment } from "@/lib/cost-estimate/d
 import { TaskDependenciesFields } from "@/components/projects/progress/task-dependencies-fields";
 import { TaskWeatherFields } from "@/components/projects/progress/task-weather-fields";
 import { AssignedWorkforceTable } from "@/components/projects/progress/assigned-workforce-table";
+import { DraftResourceRequestFields } from "@/components/projects/progress/draft-resource-request-fields";
+import type { ProposedResourceRequest } from "@/lib/cost-estimate/baseline-proposal-actions";
 import type { Worker } from "@/lib/workers/data";
 
 const initialState: CostEstimateActionState = {};
@@ -26,6 +28,9 @@ export function CategoryForm({
   siblingCategories: _siblingCategories,
   projectCategories,
   assignedWorkers = [],
+  proposalDraftMode = false,
+  draftResourceRequests = [],
+  highlightedRequestId,
   showDeleteButton,
   onRequestDelete,
   onSuccess,
@@ -50,6 +55,9 @@ export function CategoryForm({
   }[];
   projectCategories?: CostCategory[];
   assignedWorkers?: Worker[];
+  proposalDraftMode?: boolean;
+  draftResourceRequests?: ProposedResourceRequest[];
+  highlightedRequestId?: string | null;
   onViewMaterials?: () => void;
   /** Adds a Delete button (edit mode only) to this same modal — the
    * Gantt Chart's own task list (the only place this form is used;
@@ -143,9 +151,9 @@ export function CategoryForm({
 
         {category && (
           <div
-            className="-mx-6 flex flex-col gap-3 border-t border-zinc-200 px-6"
+            className="-mx-6 flex flex-col gap-3 border-t border-zinc-200 px-6 pb-5"
           >
-            <div className="-mx-6 flex items-center justify-between border-b border-zinc-200 px-6 py-4">
+            <div className="-mx-6 flex items-center justify-between border-b border-zinc-200 bg-zinc-100 px-6 py-4">
               <h3 className="text-sm font-medium text-zinc-900">
                 Assigned Resources
               </h3>
@@ -197,6 +205,16 @@ export function CategoryForm({
             )}
             <AssignedWorkforceTable workers={assignedWorkers} />
           </div>
+        )}
+
+        {category && proposalDraftMode && (
+          <DraftResourceRequestFields
+            targetKind="category"
+            targetId={category.id}
+            targetName={category.name}
+            initialRequests={draftResourceRequests}
+            highlightedRequestId={highlightedRequestId}
+          />
         )}
       </form>
 

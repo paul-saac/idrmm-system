@@ -63,7 +63,11 @@ function NotificationCard({
     ? lowStock ? "triggered a low-stock alert for " : "triggered an out-of-stock alert for "
     : lowStock ? "Low stock: " : "Out of stock: ";
   const baseline = notification.kind === "baseline_saved";
-  const Icon = baseline ? ChartGantt : incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
+  const proposalSubmitted = notification.kind === "baseline_proposal_submitted";
+  const proposalApproved = notification.kind === "baseline_proposal_approved";
+  const proposalRejected = notification.kind === "baseline_proposal_rejected";
+  const isProposal = proposalSubmitted || proposalApproved || proposalRejected;
+  const Icon = (baseline || isProposal) ? ChartGantt : incident ? Flag : (stock || notification.kind === "material_request") ? Package : notification.kind === "equipment_request" ? Wrench : TrendingUp;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -104,11 +108,11 @@ function NotificationCard({
         <div className="min-w-0 flex-1">
           <p className={`${text.title} text-zinc-900`}>
             {(!stock || actorName) && <><span className="font-semibold">{actorName || "Project member"}</span>{" "}</>}
-            {baseline ? "set a schedule baseline: " : stock ? stockMessage : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
+            {proposalSubmitted ? "submitted a baseline proposal: " : proposalApproved ? "approved your baseline proposal: " : proposalRejected ? "rejected your baseline proposal: " : baseline ? "set a schedule baseline: " : stock ? stockMessage : closedIncident ? "closed an incident: " : incident ? "reported a safety incident: " : sheet ? "published a project document: " : request ? `submitted ${notification.kind === "material_request" ? "material" : "equipment"} request ` : "overrode the progress of "}
             <span className="font-semibold">{notification.itemName}</span>
           </p>
           <p className={`mt-0.5 ${text.detail} text-zinc-500`}>
-            {notification.projectName} · {baseline ? "baseline saved on" : stock ? "stock checked on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
+            {notification.projectName} · {proposalSubmitted ? "proposed on" : proposalApproved ? "approved on" : proposalRejected ? "rejected on" : baseline ? "baseline saved on" : stock ? "stock checked on" : incident ? "occurred" : request ? "requested" : "progress for"} {formatDay(notification.entryDate)}
           </p>
           <p className={`mt-1 ${text.time} text-zinc-400`}>
             {notificationTime(notification.createdAt)}

@@ -7,11 +7,12 @@ import { ProgressLogSyncProvider, useProgressLogSync } from "./progress/progress
 import { SheetsSection } from "@/components/projects/sheets/sheets-section";
 import type { listSheets } from "@/lib/sheets/actions";
 
-import { useActionState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useActionState, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { createClient as createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { LayoutGrid, CircleDollarSign, CalendarDays, PiggyBank, ChevronRight, Wallet } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { AiSparklesIcon } from "@/components/ui/ai-sparkles-icon";
@@ -19,6 +20,7 @@ import { HeaderActions } from "@/components/auth/header-actions";
 import { usePortal } from "@/components/portal/portal-context";
 import { ProjectAccessProvider, useProjectCanEdit } from "@/components/projects/project-access-context";
 import { updateProject } from "@/lib/projects/actions";
+import { getProjectSyncVersion } from "@/lib/projects/sync-actions";
 import { projectEditPreview } from "@/lib/projects/edit-preview";
 import { projectScheduleInputError } from "@/lib/projects/schedule-input";
 import { EditProjectForm } from "@/components/projects/edit-project-form";
@@ -208,7 +210,126 @@ export function ProjectDetailView(props: Parameters<typeof ProjectDetailContent>
   </ProgressLogSyncProvider></IncidentRecordsProvider>;
 }
 
+const PROJECT_REALTIME_TABLES = [
+  "estimate_categories",
+  "estimate_tasks",
+  "estimate_dependencies",
+  "schedule_baselines",
+  "progress_override_logs",
+  "material_requests",
+  "equipment_requests",
+  "equipment_task_assignments",
+  "equipment_task_plans",
+] as const;
+
+const WORKER_ASSIGNMENT_REALTIME_TABLES = [
+  "task_worker_assignments",
+  "category_worker_assignments",
+] as const;
+
+function useProjectRealtimeSync(projectId: number) {
+  const router = useRouter();
+  const instanceId = useId();
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWhileHidden = useRef(false);
+  const lastVersion = useRef<string | null>(null);
+  const checkingVersion = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    lastVersion.current = null;
+
+    const triggerLiveRefresh = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        pendingWhileHidden.current = true;
+        return;
+      }
+      if (refreshTimer.current !== null) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => {
+        refreshTimer.current = null;
+        if (cancelled) return;
+        router.refresh();
+        window.dispatchEvent(
+          new CustomEvent("idrmm:project-sync", { detail: { projectId } })
+        );
+      }, 300);
+    };
+
+    const checkVersion = async () => {
+      if (cancelled || checkingVersion.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      checkingVersion.current = true;
+      try {
+        const version = await getProjectSyncVersion(projectId);
+        if (cancelled || !version) return;
+        if (lastVersion.current === null) {
+          lastVersion.current = version;
+          return;
+        }
+        if (version !== lastVersion.current) {
+          lastVersion.current = version;
+          triggerLiveRefresh();
+        }
+      } finally {
+        checkingVersion.current = false;
+      }
+    };
+
+    void checkVersion();
+    const pollInterval = setInterval(() => {
+      void checkVersion();
+    }, 2500);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        if (pendingWhileHidden.current) {
+          pendingWhileHidden.current = false;
+          triggerLiveRefresh();
+        }
+        void checkVersion();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const supabase = createBrowserSupabaseClient();
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled || !session) return;
+      supabase.realtime.setAuth(session.access_token);
+      let nextChannel = supabase.channel(`project-live:${projectId}:${instanceId}`);
+      for (const table of PROJECT_REALTIME_TABLES) {
+        nextChannel = nextChannel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table, filter: `project_id=eq.${projectId}` },
+          triggerLiveRefresh
+        );
+      }
+      for (const table of WORKER_ASSIGNMENT_REALTIME_TABLES) {
+        nextChannel = nextChannel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table },
+          triggerLiveRefresh
+        );
+      }
+      channel = nextChannel.subscribe();
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollInterval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (refreshTimer.current !== null) {
+        clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+      }
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [projectId, instanceId, router]);
+}
+
 function LiveProjectDetailView(serverProps: Parameters<typeof ProjectDetailContent>[0]) {
+  useProjectRealtimeSync(serverProps.project.id);
   const logSync = useProgressLogSync()!;
   const requestSync = useRequestSync()!;
   const materialRequests = [...requestSync.materials.filter(row => !serverProps.materialRequests.some(saved => saved.id === row.id)), ...serverProps.materialRequests]
@@ -447,6 +568,7 @@ function ProjectDetailContent({
     if (progressTarget) setActiveTab("overview");
   }
   const [editOpen, setEditOpen] = useState(false);
+  const [proposalDraftMode, setProposalDraftMode] = useState(false);
   const [archiveProjectConfirmOpen, setArchiveProjectConfirmOpen] =
     useState(false);
   // The Project Overview sub-tab's stat cards + cost chart are merged
@@ -744,6 +866,7 @@ function ProjectDetailContent({
         <ProjectHeader
           project={project}
           savingProject={savingProject}
+          proposalDraftMode={proposalDraftMode}
           baselines={liveBaselines.baselines ?? []}
           canRunCompletionSimulation={canEditProject}
           categories={costEstimate.categories}
@@ -984,6 +1107,7 @@ function ProjectDetailContent({
             <div data-insight-target="schedule progress" tabIndex={-1} className="outline-none">
             <GanttChartView
               onNavigateInsight={navigateFromInsight}
+              onProposalDraftModeChange={setProposalDraftMode}
               projectId={project.id}
               projectName={project.name}
               categories={serverCostEstimate.categories}
