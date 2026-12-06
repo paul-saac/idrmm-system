@@ -814,13 +814,13 @@ function OverrideHistory({
                 {/* The card opens the full record in a centered modal. */}
                 <div
                   className={`mt-2 overflow-hidden rounded-md border ${
-                    editingLogId === log.id ? "border-dashed border-zinc-900 bg-white" : highlighted ? "border-amber-400 bg-amber-50" : "border-zinc-200 bg-white"
+                    highlighted ? "border-amber-400 bg-amber-50" : "border-zinc-200 bg-white"
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => setSelectedDate(log.entryDate)}
-                    className={`block w-full cursor-pointer text-left transition ${highlighted && editingLogId !== log.id ? "hover:bg-amber-100/60" : "hover:bg-zinc-50"}`}
+                    className={`block w-full cursor-pointer text-left transition ${highlighted ? "hover:bg-amber-100/60" : "hover:bg-zinc-50"}`}
                   >
                     <span className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 p-4 text-xs">
                       <span className="contents">
@@ -1266,7 +1266,10 @@ export function ProgressTrackingModalContent({
         if (cancelled) return;
         setFetchedStocks(stocks);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (cancelled) return;
+        setFetchedStocks(materialStocks ? [...materialStocks] : []);
+      });
     return () => {
       cancelled = true;
     };
@@ -1274,7 +1277,7 @@ export function ProgressTrackingModalContent({
 
   const effectiveMaterialStocks = useMemo(() => {
     if (materialStocks !== undefined && workDate === today) return materialStocks;
-    return fetchedStocks ?? [];
+    return fetchedStocks ?? materialStocks ?? [];
   }, [materialStocks, fetchedStocks, workDate, today]);
 
   const assignedMaterialKeys = useMemo(() => {
@@ -2080,7 +2083,7 @@ export function ProgressTrackingModalContent({
     },
   ];
 
-  const stockReady = (materialStocks !== undefined && workDate === today) || fetchedStocks !== null;
+  const stockReady = materialStocks !== undefined || fetchedStocks !== null;
   const originalMaterialUsage = editingLog?.materialsUsed ?? [
     ...plannedMaterials.map(material => ({ name: material.name, unit: material.unit, quantity: savedToday?.materialUsage[material.key] ?? 0 })),
     ...(savedToday?.unplannedMaterials ?? []),
@@ -2258,7 +2261,14 @@ export function ProgressTrackingModalContent({
   }
 
   let logSectionIndex = 0;
-  const nextLogSectionBg = () => (logSectionIndex++ % 2 === 0 ? "bg-zinc-50" : "bg-white");
+  const nextLogSectionBg = () =>
+    editingLog
+      ? logSectionIndex++ % 2 === 0
+        ? "bg-amber-50/60"
+        : "bg-amber-50/25"
+      : logSectionIndex++ % 2 === 0
+        ? "bg-zinc-50"
+        : "bg-white";
 
   return (
     // Equipment records use one scrolling column; editing keeps the
@@ -2301,7 +2311,7 @@ export function ProgressTrackingModalContent({
       )}
 
       {!readOnly && (
-        <div className={`daily-progress-form flex min-w-0 flex-col divide-y divide-zinc-200 lg:overflow-y-auto ${editingLog ? "outline-dashed outline-1 -outline-offset-1 outline-zinc-900" : ""}`}>
+        <div className={`daily-progress-form flex min-w-0 flex-col divide-y divide-zinc-200 lg:overflow-y-auto ${editingLog ? "bg-amber-50/40 outline-solid outline-1 -outline-offset-1 outline-amber-400" : ""}`}>
           {/* Today's own record — an override of today. Each field's figure
               is the total with today over planned, live. */}
           <section className={`flex flex-col gap-4 px-6 py-5 ${nextLogSectionBg()}`}>

@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ChevronDown,
   ChevronRight,
   FileText,
   Image as ImageIcon,
@@ -174,7 +175,7 @@ export function MaterialPurchasesView({
   const formId = useId();
   const { isAdmin } = usePortal();
   const canEditProject = useProjectCanEdit();
-  const canManagePurchases = isAdmin && canEditProject;
+  const canManagePurchases = canEditProject && (isAdmin || isAssignedProjectManager);
   const canRecordPurchases = canEditProject && (isAdmin || isAssignedProjectManager);
 
   const [rows, setRows] = useState<MaterialPurchase[]>(() => initialPurchases ?? []);
@@ -198,6 +199,15 @@ export function MaterialPurchasesView({
   const [items, setItems] = useState<ItemDraft[]>([blankItem()]);
   const [showReceivedErrors, setShowReceivedErrors] = useState(false);
   const [view, setView] = useState<PurchaseView>("stocks");
+  const [dateSort, setDateSort] = useState<"sequence" | "recorded">("sequence");
+  const displayedRows = useMemo(() => {
+    if (dateSort === "recorded") {
+      return [...rows].sort((a, b) => b.id - a.id);
+    }
+    return [...rows].sort(
+      (a, b) => b.purchase_date.localeCompare(a.purchase_date) || b.id - a.id
+    );
+  }, [rows, dateSort]);
   const [handledStockNotice, setHandledStockNotice] = useState(stockNotice);
   if (handledStockNotice !== stockNotice) {
     setHandledStockNotice(stockNotice);
@@ -467,7 +477,20 @@ export function MaterialPurchasesView({
             <table className="w-full min-w-[50rem] text-left text-sm">
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs font-medium text-zinc-500">
                 <tr>
-                  <th className="px-5 py-3">Date</th>
+                  <th className="px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setDateSort((prev) => (prev === "sequence" ? "recorded" : "sequence"))}
+                      title={dateSort === "sequence" ? "Sorted by date sequence (click for recorded order)" : "Sorted by recorded order (click for date sequence)"}
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium transition hover:text-zinc-900"
+                    >
+                      Date
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`size-3.5 transition-transform ${dateSort === "sequence" ? "rotate-180" : "-rotate-90"}`}
+                      />
+                    </button>
+                  </th>
                   <th className="px-4 py-3">Particular</th>
                   <th className="px-4 py-3 text-right">Price</th>
                   <th className="px-4 py-3">Description</th>
@@ -479,7 +502,7 @@ export function MaterialPurchasesView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {rows.map((r) => {
+                {displayedRows.map((r) => {
                   const displayDesc =
                     r.material_name && r.material_name !== r.supplier ? r.material_name : "";
                   return (
@@ -509,9 +532,9 @@ export function MaterialPurchasesView({
                       <td className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums">{Number(r.quantity).toLocaleString("en-PH", { maximumFractionDigits: 3 })} <span className="text-zinc-400">{r.unit}</span></td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums">{Number(r.received_quantity).toLocaleString("en-PH", { maximumFractionDigits: 3 })} <span className="text-zinc-400">{r.unit}</span></td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        <button type="button" onClick={event => { event.stopPropagation(); setRecordingDelivery(false); setDeliveryTarget(r); }} className="cursor-pointer text-left" title="View procurement details">
+                        <button type="button" onClick={event => { event.stopPropagation(); setRecordingDelivery(false); setDeliveryTarget(r); }} className="inline-flex cursor-pointer items-center gap-1.5 text-left" title="View procurement details">
                           <span className={`rounded px-1.5 py-0.5 text-xs ${deliveryStatus(r).style}`}>{deliveryStatus(r).label}</span>
-                          {isReceiptOverdue(r, new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })) && <span className="mt-1 block text-xs text-red-600">Overdue receipt</span>}
+                          {isReceiptOverdue(r, new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })) && <span className="text-xs font-medium text-red-600">Overdue</span>}
                         </button>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-zinc-600">

@@ -47,14 +47,15 @@ export async function requireProjectPlanningAccess(projectId: number): Promise<S
   return profile && (isAdminRole(profile.role) || profile.role === "project_manager") ? profile : null;
 }
 
-/** The assigned Project Manager records purchases and receipts. Administrators also manage existing records. */
+/** The assigned Project Manager and Administrators can record, edit, and delete purchases and receipts. */
 export async function requireProjectPurchaseAccess(
   projectId: number,
-  operation: "record" | "manage" = "manage"
+  _operation: "record" | "manage" = "manage"
 ): Promise<SessionProfile | null> {
+  void _operation;
   const profile = await requireProjectAccess(projectId);
   if (!profile || isAdminRole(profile.role)) return profile;
-  if (operation !== "record" || profile.role !== "project_manager") return null;
+  if (profile.role !== "project_manager") return null;
 
   const supabase = await createClient();
   const { data, error } = await supabase.from("projects").select("id")

@@ -124,31 +124,33 @@ export function ReportBuilder({ data, projects, type, onTypeChange }: {
   }
 
   return (
-    <div className="flex min-h-full flex-1 flex-col bg-white md:flex-row">
-      <nav aria-label="Report types" className="border-b border-zinc-200 py-5 md:w-64 md:shrink-0 md:border-r md:border-b-0">
-        <h2 className="border-b border-zinc-200 px-6 pb-4 text-base font-semibold">Report type</h2>
-        {types.map(item => (
-          <button
-            key={item.id}
-            disabled={busy}
-            aria-current={type === item.id ? "page" : undefined}
-            onClick={() => {
-              onTypeChange(item.id);
-              setTitle(item.label);
-              if (item.id === "full") setSections(REPORT_SECTIONS.map(s => s.id));
-              if (item.id === "as-built") setAsBuiltSections(AS_BUILT_SECTIONS.map(s => s.id));
-              if (item.id === "financial") setFinancialSections(FINANCIAL_REPORT_SECTIONS.map(s => s.id));
-              setError("");
-            }}
-            className={`block w-full px-6 py-3 text-left text-sm ${type === item.id ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-500 hover:bg-zinc-50"}`}
-          >
-            {item.label}
-          </button>
-        ))}
+    <div className="-mx-4 flex min-h-full flex-1 flex-col bg-white md:mx-0 md:flex-row">
+      <nav aria-label="Report types" className="border-b border-zinc-200 px-4 py-4 md:w-64 md:shrink-0 md:border-r md:border-b-0 md:px-0 md:py-5">
+        <h2 className="mb-2.5 text-sm font-semibold text-zinc-900 md:mb-0 md:border-b md:border-zinc-200 md:px-6 md:pb-4 md:text-base">Report type</h2>
+        <div className="divide-y divide-zinc-100 overflow-hidden rounded-md border border-zinc-200 md:divide-y-0 md:rounded-none md:border-0">
+          {types.map(item => (
+            <button
+              key={item.id}
+              disabled={busy}
+              aria-current={type === item.id ? "page" : undefined}
+              onClick={() => {
+                onTypeChange(item.id);
+                setTitle(item.label);
+                if (item.id === "full") setSections(REPORT_SECTIONS.map(s => s.id));
+                if (item.id === "as-built") setAsBuiltSections(AS_BUILT_SECTIONS.map(s => s.id));
+                if (item.id === "financial") setFinancialSections(FINANCIAL_REPORT_SECTIONS.map(s => s.id));
+                setError("");
+              }}
+              className={`block w-full px-3.5 py-2.5 text-left text-xs sm:text-sm md:px-6 md:py-3 ${type === item.id ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-500 hover:bg-zinc-50"}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="border-b border-zinc-200 px-6 py-5 sm:px-8">
+        <div className="border-b border-zinc-200 px-4 py-4 sm:px-6 md:px-8 md:py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">{types.find(t => t.id === type)?.label}</h2>
             {type === "full" && (
@@ -204,7 +206,7 @@ export function ReportBuilder({ data, projects, type, onTypeChange }: {
         </div>
 
         <fieldset disabled={busy} className="grid disabled:opacity-60 xl:grid-cols-2">
-          <div className={`space-y-5 p-6 sm:p-8 ${hasRightColumn ? "" : "xl:col-span-2"}`}>
+          <div className={`space-y-4 p-4 sm:space-y-5 sm:p-6 md:p-8 ${hasRightColumn ? "" : "xl:col-span-2"}`}>
             <label className="flex items-center gap-3 text-sm text-zinc-500">
               <span className="w-14 shrink-0">Title</span>
               <input
@@ -424,19 +426,19 @@ export function ReportBuilder({ data, projects, type, onTypeChange }: {
           )}
         </fieldset>
 
-        <div className="border-t border-zinc-200 px-6 py-4 sm:px-8">
+        <div className="border-t border-zinc-200 px-4 py-4 sm:px-6 md:px-8">
           {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button disabled={busy || !available} onClick={() => generate("view")} className={`${button} !border-zinc-900 !bg-zinc-900 text-white`}>
-              <Eye className="size-4" />View Document
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+            <button disabled={busy || !available} onClick={() => generate("view")} className={`${button} !border-zinc-900 !bg-zinc-900 !gap-1 !px-2 !py-2 !text-[11px] whitespace-nowrap text-white sm:!gap-2 sm:!px-4 sm:!py-2 sm:!text-sm`}>
+              <Eye className="size-3.5 shrink-0 sm:size-4" />View Document
             </button>
-            <button disabled={busy || !available} onClick={() => generate("pdf")} className={button}>
-              <FileDown className="size-4" />Download PDF
+            <button disabled={busy || !available} onClick={() => generate("pdf")} className={`${button} !gap-1 !px-2 !py-2 !text-[11px] whitespace-nowrap sm:!gap-2 sm:!px-4 sm:!py-2 sm:!text-sm`}>
+              <FileDown className="size-3.5 shrink-0 sm:size-4" />Download PDF
             </button>
-            <button disabled={busy || !available} onClick={() => generate("xlsx")} className={button}>
-              <FileSpreadsheet className="size-4" />Download Excel
+            <button disabled={busy || !available} onClick={() => generate("xlsx")} className={`${button} !gap-1 !px-2 !py-2 !text-[11px] whitespace-nowrap sm:!gap-2 sm:!px-4 sm:!py-2 sm:!text-sm`}>
+              <FileSpreadsheet className="size-3.5 shrink-0 sm:size-4" />Download Excel
             </button>
-            {busy && <span role="status" className="ml-2 text-sm text-zinc-500">{switchingProject ? "Loading project..." : "Generating report..."}</span>}
+            {busy && <span role="status" className="col-span-3 text-xs text-zinc-500 sm:ml-2 sm:text-sm">{switchingProject ? "Loading project..." : "Generating report..."}</span>}
           </div>
         </div>
       </div>

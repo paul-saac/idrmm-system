@@ -50,13 +50,13 @@ export type ModalMenuItem = {
 // breathing room without changing anyone else's.
 const SIZE_CLASS = {
   // A short question and its two buttons (ConfirmDialog).
-  small: "max-w-md",
-  default: "max-w-2xl",
+  small: "sm:max-w-md",
+  default: "sm:max-w-2xl",
   // A table-based form that needs a little more room than the default.
-  medium: "max-w-3xl",
+  medium: "sm:max-w-3xl",
   // A form beside a side column (the progress window and its history).
-  wide: "max-w-5xl",
-  large: "max-w-6xl",
+  wide: "sm:max-w-5xl",
+  large: "sm:max-w-6xl",
 } as const;
 
 // "panel" (the original, and every other modal in this app) docks to
@@ -66,13 +66,14 @@ const SIZE_CLASS = {
 // instead (e.g. Import with AI) — a normal rectangle sized
 // to its own content, centered in the viewport via the m-auto/inset-0
 // trick, capped at 85dvh so a tall step still scrolls internally
-// rather than growing past the viewport.
+// rather than growing past the viewport. On mobile (< sm), both
+// variants cover the full screen edge-to-edge.
 const VARIANT_CLASS = {
-  // Edge to edge on the top, right and bottom — only its left side,
-  // facing the page, gets a border.
+  // Edge to edge on mobile; top/right/bottom docked panel on sm+.
   panel:
-    "fixed top-0 right-0 left-auto m-0 h-dvh max-h-none rounded-none border-l border-zinc-200 bg-white",
-  centered: "fixed inset-0 m-auto h-fit max-h-[85dvh]",
+    "fixed inset-0 m-0 h-dvh max-h-none rounded-none bg-white sm:top-0 sm:right-0 sm:left-auto sm:border-l sm:border-zinc-200",
+  centered:
+    "fixed inset-0 m-0 h-dvh max-h-none rounded-none sm:m-auto sm:h-fit sm:max-h-[85dvh] sm:w-[calc(100vw-2rem)]",
 } as const;
 
 export function Modal({
@@ -229,11 +230,11 @@ export function Modal({
       // than the viewport) to center itself, sized to fit its own
       // content up to max-h-[85dvh]. rounded-lg is this app's own 5px
       // token (see globals.css), not Tailwind's default 8px.
-      className={`idrmm-modal ${VARIANT_CLASS[variant]} w-full ${SIZE_CLASS[size]} overflow-hidden p-0 backdrop:bg-zinc-900/50 open:flex open:flex-col ${
+      className={`idrmm-modal ${VARIANT_CLASS[variant]} w-full max-w-full ${SIZE_CLASS[size]} overflow-hidden p-0 backdrop:bg-zinc-900/50 open:flex open:flex-col ${
         variant === "centered"
           ? aiBorder
-            ? "rounded-lg ai-rainbow-modal"
-            : "rounded-lg border border-zinc-200 bg-white"
+            ? "sm:rounded-lg ai-rainbow-modal"
+            : "bg-white sm:rounded-lg sm:border sm:border-zinc-200"
           : aiBorder
             ? "ai-rainbow-modal"
             : "bg-white"
@@ -242,12 +243,12 @@ export function Modal({
       <div
         className={`flex h-full w-full min-h-0 flex-1 flex-col overflow-hidden ${
           aiBorder
-            ? `${variant === "centered" ? "rounded-lg" : "rounded-none"} bg-zinc-900 text-zinc-100`
+            ? `${variant === "centered" ? "sm:rounded-lg" : "rounded-none"} bg-zinc-900 text-zinc-100`
             : ""
         }`}
       >
         <div
-          className={`modal-heading flex shrink-0 items-center justify-between gap-3 px-6 py-4 ${
+          className={`modal-heading flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 ${
             aiBorder
               ? "border-b border-white/10 bg-zinc-900"
               : "border-b border-zinc-200"
@@ -379,7 +380,7 @@ export function Modal({
         </div>
         {/* Grows to fit its content; only scrolls once the dialog would
             otherwise run off the top/bottom of the viewport. */}
-        <div data-modal-body className={bare ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-y-auto px-6 py-5"}>
+        <div data-modal-body className={bare ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"}>
           <HeaderSlotContext.Provider value={headerSlot}>
             <HeaderActionsSlotContext.Provider value={headerActionsSlot}>
               <FooterSlotContext.Provider value={footerSlot}>
@@ -390,7 +391,7 @@ export function Modal({
         </div>
         <div
           ref={setFooterSlot}
-          className={`modal-footer flex shrink-0 flex-wrap items-center justify-end gap-3 px-6 py-4 empty:hidden ${
+          className={`modal-footer flex shrink-0 flex-wrap items-center justify-end gap-3 px-4 py-3 sm:px-6 sm:py-4 empty:hidden ${
             aiBorder ? "border-t border-white/10 bg-zinc-900" : "border-t border-zinc-200"
           }`}
         />

@@ -7,6 +7,9 @@ import { Package, Search, X } from "lucide-react";
 import { Modal, ModalFooter } from "@/components/ui/modal";
 import type { MaterialStockItem, PlannedPurchaseMaterial } from "@/lib/materials/purchases-model";
 
+const stockKey = (name: string, unit: string | null | undefined) =>
+  `${name.trim().toLowerCase()}::${(unit ?? "").trim().toLowerCase()}`;
+
 export function MaterialStockPickerModal({
   open,
   stocks,
@@ -41,6 +44,11 @@ export function MaterialStockPickerModal({
     return (plannedMaterials ?? []).filter(material => !query ||
       [material.name, material.unit, material.taskName, material.phaseName ?? ""].some(value => value.toLowerCase().includes(query)));
   }, [plannedMaterials, search]);
+
+  const stockByKey = useMemo(
+    () => new Map(stocks.map((s) => [stockKey(s.name, s.unit), s])),
+    [stocks]
+  );
 
   const filteredStocks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -102,13 +110,20 @@ export function MaterialStockPickerModal({
             </EmptyState>
           ) : (
             <div className="max-h-[50vh] overflow-x-auto overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <table className="w-full min-w-[38rem] text-left text-sm">
+              <table className="w-full min-w-[44rem] text-left text-sm">
                 <thead className="sticky top-0 z-10 border-b border-zinc-200 bg-zinc-50 text-xs font-medium text-zinc-500">
-                  <tr><th className="px-5 py-3">Material</th><th className="px-4 py-3">Task</th>
-                    <th className="px-4 py-3 text-right">Planned quantity</th><th className="px-5 py-3">Unit</th></tr>
+                  <tr>
+                    <th className="px-5 py-3">Material</th>
+                    <th className="px-4 py-3">Task</th>
+                    <th className="px-4 py-3 text-right">Planned quantity</th>
+                    <th className="px-4 py-3">Unit</th>
+                    <th className="px-5 py-3 text-right">Project stock</th>
+                  </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">{filteredPlanned.map(material => {
                   const selectable = !!material.unit.trim();
+                  const stock = stockByKey.get(stockKey(material.name, material.unit));
+                  const balance = stock ? Math.max(0, stock.balance) : null;
                   const choose = () => {
                     if (!selectable) return;
                     onSelectPlanned(material);
@@ -123,7 +138,17 @@ export function MaterialStockPickerModal({
                     <td className="px-4 py-3"><span className="block">{material.taskName}</span>
                       {material.phaseName && <span className="block text-xs text-zinc-500">{material.phaseName}</span>}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{material.plannedQuantity.toLocaleString("en-PH", { maximumFractionDigits: 3 })}</td>
-                    <td className="px-5 py-3">{selectable ? material.unit : "Set unit in material breakdown"}</td>
+                    <td className="px-4 py-3">{selectable ? material.unit : "Set unit in material breakdown"}</td>
+                    <td className="px-5 py-3 text-right whitespace-nowrap tabular-nums">
+                      {balance === null ? (
+                        <span className="text-xs text-zinc-400">Not recorded in project stock</span>
+                      ) : (
+                        <span className={balance <= 0 ? "font-medium text-red-600" : "font-medium text-zinc-900"}>
+                          {balance.toLocaleString("en-PH", { maximumFractionDigits: 3 })}
+                          {material.unit ? ` ${material.unit}` : ""}
+                        </span>
+                      )}
+                    </td>
                   </tr>;
                 })}</tbody>
               </table>

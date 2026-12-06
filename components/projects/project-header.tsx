@@ -203,7 +203,7 @@ export function ProjectHeader({
         </div>
       </div>
 
-      <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm sm:mx-8">
+      <div className="mx-4 mt-3 hidden flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm sm:mx-8 sm:flex">
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1.5">
           <Person role="Project manager" name={project.projectManagerName} />
           <span aria-hidden className="h-4 w-px bg-zinc-600" />

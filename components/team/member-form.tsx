@@ -195,12 +195,12 @@ export function MemberForm({
               <span className="shrink-0 pr-3 text-sm text-zinc-400">/ hour</span>
             </div>
           </div>
-          <div className="flex shrink-0 flex-col justify-end">
+          <div className="flex min-w-0 shrink-0 flex-col justify-end">
             {/* No label of its own — the day names say what it is. */}
-            <div role="group" aria-label="Working days" className="grid grid-cols-7 gap-1.5 sm:flex">
+            <div role="group" aria-label="Working days" className="grid grid-cols-7 gap-1 sm:flex sm:gap-1.5">
               {WEEKDAY_LABELS.map((day, index) => (
                 <label key={day} className="flex min-w-0 flex-col items-center gap-1 sm:w-11 sm:shrink-0">
-                  <span className="text-xs font-medium text-zinc-500 uppercase">{day}</span>
+                  <span className="text-[11px] font-medium text-zinc-500 uppercase sm:text-xs">{day}</span>
                   <input
                     name="workHours"
                     type="text"
@@ -209,7 +209,7 @@ export function MemberForm({
                     aria-label={`Hours on ${day}`}
                     // FIELD's own look, with less side padding — seven boxes
                     // share the row with the rate.
-                    className="w-full min-w-0 rounded-md border border-zinc-200 bg-white px-1 py-2 text-center text-sm tabular-nums outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200"
+                    className="w-full min-w-0 rounded-md border border-zinc-200 bg-white px-0.5 py-2 text-center text-sm tabular-nums outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200 sm:px-1"
                   />
                 </label>
               ))}

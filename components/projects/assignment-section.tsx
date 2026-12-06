@@ -32,17 +32,17 @@ export function AssignmentSection({ taskAssignments, basePath, assignmentLoadErr
     })
     .sort((a, b) => (a.startDate ?? "9999").localeCompare(b.startDate ?? "9999"));
   return (
-    <section className={`-mx-6 mt-2 border-t border-zinc-200 ${className}`}>
-        <h3 className="flex items-center gap-2 border-b border-zinc-200 px-6 py-4 text-sm font-semibold text-zinc-900">
+    <section className={`-mx-4 mt-2 border-t border-zinc-200 sm:-mx-6 ${className}`}>
+        <h3 className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3.5 text-sm font-semibold text-zinc-900 sm:px-6 sm:py-4">
           <Folder aria-hidden="true" className="size-4 text-zinc-400" />Assignments
         </h3>
         {assignmentLoadError && (
-          <p className="px-6 py-4 text-sm text-zinc-500">Could not load all assignments. Refresh and try again.</p>
+          <p className="px-4 py-4 text-sm text-zinc-500 sm:px-6">Could not load all assignments. Refresh and try again.</p>
         )}
         {currentAssignments.length > 0 && (
           <ul className="divide-y divide-zinc-200 border-b border-zinc-200 bg-zinc-50">
             {currentAssignments.map((task) => (
-              <li key={`${task.projectId}-${task.itemKey}`} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-6 py-4">
+              <li key={`${task.projectId}-${task.itemKey}`} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-4 sm:px-6">
                 <div className="min-w-0">
                   <p className="break-words text-sm text-zinc-900">Currently assigned to <strong className="font-semibold">{task.taskName}</strong></p>
                   <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-zinc-500">
@@ -60,25 +60,25 @@ export function AssignmentSection({ taskAssignments, basePath, assignmentLoadErr
         )}
         {upcomingAssignments.length > 0 && (
           <>
-            <h4 className="border-b border-zinc-200 px-6 py-3 text-sm font-medium text-zinc-900">Upcoming assignments</h4>
+            <h4 className="border-b border-zinc-200 px-4 py-3 text-sm font-medium text-zinc-900 sm:px-6">Upcoming assignments</h4>
             <table className="w-full table-fixed border-collapse text-left text-sm">
               <colgroup><col className="w-[45%]" /><col /><col className="w-[26%] sm:w-[20%]" /></colgroup>
               <thead className="border-b border-zinc-200 bg-zinc-50 text-xs text-zinc-500">
                 <tr>
-                  <th scope="col" className="py-2 pr-2 pl-6 font-medium">Task</th>
+                  <th scope="col" className="py-2 pr-2 pl-4 font-medium sm:pl-6">Task</th>
                   <th scope="col" className="px-2 py-2 font-medium">Planned dates</th>
-                  <th scope="col" className="py-2 pr-6 pl-2 text-right font-medium">Status</th>
+                  <th scope="col" className="py-2 pr-4 pl-2 text-right font-medium sm:pr-6">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {upcomingAssignments.map((task) => (
                   <tr key={`${task.projectId}-${task.itemKey}`}>
-                    <td className="py-3 pr-2 pl-6 align-middle">
+                    <td className="py-3 pr-2 pl-4 align-middle sm:pl-6">
                       <p className="break-words text-zinc-900">{task.taskName}</p>
                       {task.canViewProject === false ? <span className="text-xs text-zinc-500">{task.projectName}</span> : <Link className="text-xs text-zinc-500 hover:underline" href={`${basePath}/projects/${task.projectId}`}>{task.projectName}</Link>}
                     </td>
                     <td className="px-2 py-3 align-middle text-xs leading-5 text-zinc-500">{equipmentTaskDateRange(task.startDate, task.endDate)}</td>
-                    <td className="py-3 pr-6 pl-2 text-right align-middle"><EquipmentUsageBadge status={task.useStatus === "upcoming" ? "upcoming" : "planned"} /></td>
+                    <td className="py-3 pr-4 pl-2 text-right align-middle sm:pr-6"><EquipmentUsageBadge status={task.useStatus === "upcoming" ? "upcoming" : "planned"} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -86,7 +86,7 @@ export function AssignmentSection({ taskAssignments, basePath, assignmentLoadErr
           </>
         )}
         {!currentAssignments.length && !upcomingAssignments.length && !assignmentLoadError && (
-          <p className="px-6 py-4 text-sm text-zinc-400">No current or upcoming assignments.</p>
+          <p className="px-4 py-4 text-sm text-zinc-400 sm:px-6">No current or upcoming assignments.</p>
         )}
       </section>
   );

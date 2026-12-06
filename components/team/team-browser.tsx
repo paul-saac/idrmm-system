@@ -59,8 +59,8 @@ const TAB_NOUN: Record<Tab, [one: string, many: string]> = {
 
 // The members table: lines between its rows only, and roomier rows than
 // the app's shared list-table (Manage Accounts keeps that one).
-const TH = "px-4 py-3 font-medium";
-const TD = "px-4 py-3.5";
+const TH = "px-3 py-2.5 font-medium sm:px-4 sm:py-3";
+const TD = "px-3 py-2.5 sm:px-4 sm:py-3.5";
 
 const SELECT =
   "cursor-pointer appearance-none rounded-md border border-zinc-200 bg-white py-2 pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:border-zinc-400 focus:ring-2 focus:ring-zinc-200";
@@ -547,7 +547,7 @@ export function TeamBrowser({
           ) : (
             <>
               <div className="overflow-x-auto max-sm:overscroll-x-contain sm:min-h-0 sm:flex-1 sm:overflow-auto">
-                <table className="w-full text-left text-[13px] text-zinc-600 max-sm:whitespace-nowrap sm:min-w-5xl sm:table-fixed">
+                <table className="w-full text-left text-[13px] text-zinc-600 sm:min-w-5xl sm:table-fixed">
                   <colgroup className="max-sm:hidden">
                     {canSelectMembers && <col className="w-12" />}
                     <col className="w-64" />
@@ -585,11 +585,11 @@ export function TeamBrowser({
                           )}
                         </button>
                       </th>
-                      <th className={TH}>Role</th>
-                      <th className={TH}>Contact number</th>
-                      {showEmail && <th className={TH}>Email</th>}
+                      <th className={`${TH} max-sm:hidden`}>Role</th>
+                      <th className={`${TH} max-sm:hidden`}>Contact number</th>
+                      {showEmail && <th className={`${TH} max-sm:hidden`}>Email</th>}
                       {showAvailability && <th className={TH}>Availability</th>}
-                      {showAssignmentStatus && <th className={TH}>Assignment status</th>}
+                      {showAssignmentStatus && <th className={`${TH} max-sm:hidden`}>Assignment status</th>}
                       {showRowActions && <th className={TH}>
                         <span className="sr-only">Actions</span>
                       </th>}
@@ -622,21 +622,27 @@ export function TeamBrowser({
                             onChange={() => setChecked([member.id], !checked)}
                             label={`Select ${member.fullName}`}
                           />}
-                          <td className={TD}>
-                            <div className="flex items-center gap-3">
+                          <td className={`${TD} max-sm:max-w-0`}>
+                            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
                               <InitialsAvatar name={member.fullName} large />
                               {/* Its click is the row's (bubbles up). */}
-                              <button
-                                type="button"
-                                className="min-w-0 cursor-pointer truncate text-left font-semibold text-zinc-900"
-                              >
-                                {member.fullName}
-                              </button>
+                              <div className="min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  className="block max-w-full cursor-pointer truncate text-left font-semibold text-zinc-900"
+                                >
+                                  {member.fullName}
+                                </button>
+                                <p className="mt-0.5 truncate text-xs text-zinc-500 sm:hidden">
+                                  {[member.title, company].filter(Boolean).join(" · ") || "—"}
+                                  {member.contactNumber ? ` · ${member.contactNumber}` : ""}
+                                </p>
+                              </div>
                             </div>
                           </td>
                           {/* A subcontractor's company follows their role. */}
                           <td
-                            className={`${TD} truncate text-zinc-500`}
+                            className={`${TD} truncate text-zinc-500 max-sm:hidden`}
                             title={
                               company
                                 ? [member.title, company].filter(Boolean).join(" · ")
@@ -652,14 +658,14 @@ export function TeamBrowser({
                             )}
                             {!member.title && !company && BLANK}
                           </td>
-                          <td className={`${TD} truncate text-zinc-700 tabular-nums`}>
+                          <td className={`${TD} truncate text-zinc-700 tabular-nums max-sm:hidden`}>
                             {member.contactNumber || BLANK}
                           </td>
-                          {showEmail && <td className={`${TD} truncate`} title={email ?? undefined}>{email || BLANK}</td>}
-                          {showAvailability && <td className={TD}>
+                          {showEmail && <td className={`${TD} truncate max-sm:hidden`} title={email ?? undefined}>{email || BLANK}</td>}
+                          {showAvailability && <td className={`${TD} whitespace-nowrap`}>
                             <AvailabilityBadge assigned={open.length > 0} />
                           </td>}
-                          {showAssignmentStatus && <td className={TD}>
+                          {showAssignmentStatus && <td className={`${TD} max-sm:hidden`}>
                             {open.some(assignment => assignment.useStatus === "ongoing")
                               ? <EquipmentUsageBadge status="ongoing" /> : BLANK}
                           </td>}

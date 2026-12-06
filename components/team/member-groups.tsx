@@ -225,7 +225,7 @@ function GroupView({ group, members }: { group: MemberGroup; members: Worker[] }
 
   return (
     <div className="flex flex-col gap-6">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-2.5 text-sm">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 text-sm sm:gap-x-8">
         <dt className="text-zinc-500">Description</dt>
         <dd className="text-zinc-900">{group.description || "—"}</dd>
         <dt className="text-zinc-500">Created By</dt>

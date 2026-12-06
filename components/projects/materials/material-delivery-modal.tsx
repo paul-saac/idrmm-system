@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import { FileText, Loader2, Package, PackageCheck } from "lucide-react";
+import { FileText, Loader2, Package } from "lucide-react";
 import Image from "next/image";
 import { AttachmentLink } from "@/components/ui/attachment-viewer";
 import { attachmentKind } from "@/lib/attachments/preview";
@@ -28,7 +28,7 @@ export function MaterialDeliveryModal({ projectId, purchase, canUpdate, startRec
   const [date, setDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [recording, setRecording] = useState(startRecording);
+  const recording = startRecording;
   const pending = useRef(false);
   // Reuse this id on retries: a lost response must not count the same delivery twice.
   const request = useRef<{ signature: string; id: string } | null>(null);
@@ -112,6 +112,6 @@ export function MaterialDeliveryModal({ projectId, purchase, canUpdate, startRec
         {!Number(purchase.received_quantity) && <tr><td colSpan={3} className="px-6 py-5 text-zinc-400">No materials received yet.</td></tr>}</tbody>
       </table>
     </section>
-    <ModalFooter><button type="button" disabled={busy} onClick={onClose} className="rounded border border-zinc-200 px-4 py-2 text-sm text-zinc-700 disabled:opacity-50">{editable ? "Cancel" : "Close"}</button>{canRecord && !recording && <button type="button" aria-label="Record received materials" title="Record received materials" onClick={() => setRecording(true)} className="inline-flex size-[38px] cursor-pointer items-center justify-center text-zinc-500 hover:text-zinc-900"><PackageCheck aria-hidden="true" className="size-5" /></button>}{editable && <button type="submit" form={formId} disabled={busy} aria-busy={busy} className="inline-flex items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{busy && <Loader2 className="size-4 animate-spin" />}{busy ? "Saving…" : "Save received materials"}</button>}</ModalFooter>
+    <ModalFooter><button type="button" disabled={busy} onClick={onClose} className="rounded border border-zinc-200 px-4 py-2 text-sm text-zinc-700 disabled:opacity-50">{editable ? "Cancel" : "Close"}</button>{editable && <button type="submit" form={formId} disabled={busy} aria-busy={busy} className="inline-flex items-center gap-2 rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{busy && <Loader2 className="size-4 animate-spin" />}{busy ? "Saving…" : "Save received materials"}</button>}</ModalFooter>
   </Modal>;
 }

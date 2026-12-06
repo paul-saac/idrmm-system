@@ -344,31 +344,31 @@ export function AccountDetail({
         </div>}
       </div>
 
-      <dl className="-mx-6 grid grid-cols-1 border-b border-zinc-200 sm:grid-cols-3">
-        <div className="px-6 py-3">
+      <dl className="-mx-4 grid grid-cols-2 border-b border-zinc-200 sm:-mx-6 sm:grid-cols-3">
+        <div className="px-4 py-3 sm:px-6">
           <dt className="text-[11px] text-zinc-400">Current role</dt>
           <dd className="mt-0.5 text-sm font-medium text-zinc-900">{roleLabel(account.role)}</dd>
         </div>
-        <div className="border-zinc-200 px-6 py-3 sm:border-l">
+        <div className="border-l border-zinc-200 px-4 py-3 sm:px-6">
           <dt className="text-[11px] text-zinc-400">Last sign-in</dt>
           <dd className="mt-0.5 text-sm text-zinc-900">
             {account.lastSignInAt ? formatDate(account.lastSignInAt, true) : readOnly && !onManageAccount ? "—" : "Never"}
           </dd>
         </div>
-        <div className="border-zinc-200 px-6 py-3 sm:border-l">
+        <div className="col-span-2 border-t border-zinc-200 px-4 py-3 sm:col-span-1 sm:border-t-0 sm:border-l sm:px-6">
           <dt className="text-[11px] text-zinc-400">Created</dt>
           <dd className="mt-0.5 text-sm text-zinc-900">{formatDate(account.createdAt)}</dd>
         </div>
       </dl>
 
-      <div className="-mx-6 grid bg-zinc-50 lg:grid-cols-2">
-      <section className="flex flex-col gap-3 px-6 py-5">
+      <div className="-mx-4 grid bg-zinc-50 sm:-mx-6 lg:grid-cols-2">
+      <section className="flex flex-col gap-3 px-4 py-4 sm:px-6 sm:py-5">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
             Account details
           </h3>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3">
           {readOnly ? <>
             <ProfileField label="First name" value={account.firstName} />
             <ProfileField label="Last name" value={account.lastName} />

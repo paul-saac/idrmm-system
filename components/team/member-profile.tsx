@@ -47,15 +47,15 @@ export function MemberProfile({
 }) {
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-2.5 text-sm">
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <dl className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 text-sm sm:gap-x-8">
           <dt className="text-zinc-500">Role</dt>
-          <dd className="font-medium text-zinc-900">{member.title || "—"}</dd>
+          <dd className="min-w-0 break-words font-medium text-zinc-900">{member.title || "—"}</dd>
           <dt className="text-zinc-500">Category</dt>
-          <dd className="text-zinc-900">{categoryLabel(member.category)}</dd>
+          <dd className="min-w-0 break-words text-zinc-900">{categoryLabel(member.category)}</dd>
           <dt className="text-zinc-500">Type</dt>
-          <dd className="text-zinc-900">
+          <dd className="min-w-0 break-words text-zinc-900">
             {member.employmentType === "subcontractor"
               ? `Subcontractor${member.subcontractorCompany ? ` · ${member.subcontractorCompany}` : ""}`
               : "Employee"}
@@ -83,14 +83,14 @@ export function MemberProfile({
                   : `₱${member.hourlyRate.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / hour`}
               </dd>
               <dt className="text-zinc-500">Working Days</dt>
-              <dd className="flex flex-col gap-1">
-                <div className="flex flex-wrap gap-1.5">
+              <dd className="flex min-w-0 flex-col gap-1">
+                <div className="grid grid-cols-7 gap-1 sm:flex sm:flex-wrap sm:gap-1.5">
                   {WEEKDAY_LABELS.map((day, index) => {
                     const hours = member.workHours[index] ?? 0;
                     return (
                       <span
                         key={day}
-                        className="flex w-10 shrink-0 flex-col items-center gap-1"
+                        className="flex min-w-0 flex-col items-center gap-1 sm:w-10 sm:shrink-0"
                       >
                         <span className="text-[10px] font-medium text-zinc-400 uppercase">{day}</span>
                         <span
@@ -128,7 +128,7 @@ export function MemberProfile({
           {linkedAccount && (
             <>
               <dt className="text-zinc-500">Login Account</dt>
-              <dd className="text-zinc-900">{linkedAccount.email}</dd>
+              <dd className="min-w-0 break-all text-zinc-900">{linkedAccount.email}</dd>
             </>
           )}
           <dt className="text-zinc-500">Groups</dt>

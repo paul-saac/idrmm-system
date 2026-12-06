@@ -125,7 +125,7 @@ export async function updateSession(request: NextRequest) {
   if (!profile || !role || !isActive) {
     // No profile row, unrecognized role, or deactivated account: sign out
     // and send back to login so the user isn't stuck in a broken state.
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     const url = request.nextUrl.clone();
     url.pathname = "/";
     url.searchParams.set(

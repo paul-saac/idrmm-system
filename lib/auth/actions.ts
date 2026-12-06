@@ -55,14 +55,14 @@ export async function login(
     .single();
 
   if (!profile || !profile.role) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     return {
       error: "Your account has no assigned role yet. Contact your administrator.",
     };
   }
 
   if (profile.status === "inactive") {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     return { error: "This account has been deactivated. Contact your administrator." };
   }
 
@@ -73,7 +73,7 @@ export async function login(
 export async function logout() {
   const supabase = await createClient();
   await readSessionState(supabase, false, true);
-  await supabase.auth.signOut();
+  await supabase.auth.signOut({ scope: "local" });
   redirect("/");
 }
 
