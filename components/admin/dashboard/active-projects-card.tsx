@@ -33,29 +33,33 @@ function formatDate(iso: string) {
 export function ActiveProjectsCard({
   basePath,
   projects,
+  title = "Your Projects",
+  emptyMessage = "No active projects.",
 }: {
   basePath: PortalBasePath;
   projects: DashboardProject[];
+  title?: string;
+  emptyMessage?: string;
 }) {
   return (
     <section className="overflow-hidden rounded border border-zinc-200 bg-white">
-      <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-zinc-900">Your Projects</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">{title}</h2>
           <span className="text-xs tabular-nums text-zinc-400">
             {projects.length}
           </span>
         </div>
         <Link
           href={`${basePath}/projects`}
-          className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900"
+          className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900"
         >
           View all projects <ArrowRight aria-hidden className="size-3.5" />
         </Link>
       </div>
 
       {projects.length === 0 ? (
-        <EmptyState compact className="px-5 py-8">No active projects.</EmptyState>
+        <EmptyState compact className="px-4 py-8 sm:px-5">{emptyMessage}</EmptyState>
       ) : (
         <ul className="divide-y divide-zinc-100">
           {projects.map((project) => {
@@ -67,7 +71,7 @@ export function ActiveProjectsCard({
               <li key={project.id}>
                 <Link
                   href={`${basePath}/projects/${project.id}`}
-                  className="block px-5 py-4 transition hover:bg-zinc-50"
+                  className="block px-4 py-3.5 transition hover:bg-zinc-50 sm:px-5 sm:py-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded bg-zinc-100 text-zinc-500"><Building2 aria-hidden className="size-4" /></span>
@@ -107,7 +111,7 @@ export function ActiveProjectsCard({
                       />
                     </div>
 
-                  <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs sm:grid-cols-3 sm:gap-2">
                     <div>
                       <dt className="text-zinc-500">Total budget</dt>
                       <dd className="mt-0.5 font-medium text-zinc-900">

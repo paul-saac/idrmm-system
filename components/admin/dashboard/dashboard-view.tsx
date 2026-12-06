@@ -2,6 +2,7 @@ import { FolderKanban, CheckCircle2, PackageSearch, Wrench } from "lucide-react"
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { StatCard } from "@/components/admin/dashboard/stat-card";
 import { ActiveProjectsCard } from "@/components/admin/dashboard/active-projects-card";
+import { ForemanQuickActions } from "@/components/admin/dashboard/foreman-quick-actions";
 import { ExecutiveView } from "@/components/admin/dashboard/executive-view";
 import { WeatherQuickView } from "@/components/admin/dashboard/weather-quick-view";
 import { RecentActivityCard } from "@/components/admin/dashboard/recent-activity-card";
@@ -15,7 +16,9 @@ import { getDashboardData } from "@/lib/dashboard/data";
 // sees every project, a foreman their own).
 export async function DashboardView({ basePath }: { basePath: PortalBasePath }) {
   const isAdmin = basePath === "/admin";
+  const isForeman = basePath === "/foreman";
   const data = await getDashboardData({ includeExecutiveSchedule: isAdmin });
+  const ongoingProjects = data.activeProjects.filter((project) => project.status === "ongoing");
 
   return (
     <>
@@ -53,18 +56,30 @@ export async function DashboardView({ basePath }: { basePath: PortalBasePath }) 
 
         <div className="mt-5 grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,2.25fr)_minmax(19rem,1fr)]">
           <div className="flex min-w-0 flex-col gap-5">
-            {!isAdmin && <ActiveProjectsCard basePath={basePath} projects={data.activeProjects} />}
+            {isForeman && (
+              <ForemanQuickActions basePath={basePath} projects={ongoingProjects} />
+            )}
+            {!isAdmin && (
+              <ActiveProjectsCard
+                basePath={basePath}
+                projects={isForeman ? ongoingProjects : data.activeProjects}
+                title={isForeman ? "Active Projects" : "Your Projects"}
+                emptyMessage={isForeman ? "No ongoing projects right now." : "No active projects."}
+              />
+            )}
             <RecentActivityCard basePath={basePath} items={data.recentActivity} />
           </div>
           <div className="flex min-w-0 flex-col gap-5">
             {isAdmin && <WeatherQuickView />}
             <DashboardCalendar initialToday={manilaToday()} />
-            <ResourcesCard
-              basePath={basePath}
-              isAdmin={isAdmin}
-              team={data.team}
-              equipment={data.equipment}
-            />
+            {!isForeman && (
+              <ResourcesCard
+                basePath={basePath}
+                isAdmin={isAdmin}
+                team={data.team}
+                equipment={data.equipment}
+              />
+            )}
           </div>
         </div>
       </main>
