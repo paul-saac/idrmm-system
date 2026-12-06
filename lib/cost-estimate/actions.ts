@@ -3,7 +3,7 @@
 import { revalidateProjectPaths } from "@/lib/projects/revalidate";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { requireProjectPlanningAccess } from "@/lib/auth/project-access";
+import { requireProjectAccess, requireProjectPlanningAccess } from "@/lib/auth/project-access";
 import { validImportResources, type ImportResources } from "@/lib/bom-import/estimate-resources";
 import { validOtherCostChanges, type OtherCostChange } from "./other-cost-lines";
 import { recordGanttCheckpoint } from "@/lib/cost-estimate/undo-redo";
@@ -2265,4 +2265,36 @@ export async function saveLaborBreakdown(projectId: number, input: {
     revalidateProjectPaths(projectId);
     return { success: true };
   });
+}
+
+/**
+ * Allows authorized project members (including Foremen with edit access) to
+ * toggle only the `weather_sensitive` flag on a task or category without
+ * requiring a baseline proposal or relaxing schedule/cost edit guards.
+ */
+export async function updateRowWeatherSensitive(
+  projectId: number,
+  kind: "task" | "category",
+  rowId: number,
+  weatherSensitive: boolean
+): Promise<CostEstimateActionState> {
+  const profile = await requireProjectAccess(projectId);
+  if (!profile) {
+    return { error: "You are not authorized to update weather sensitivity for this project." };
+  }
+  if (!Number.isSafeInteger(rowId) || rowId <= 0) {
+    return { error: "Invalid schedule item." };
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_schedule_weather_sensitive", {
+    p_project_id: projectId,
+    p_kind: kind,
+    p_row_id: rowId,
+    p_weather_sensitive: weatherSensitive,
+  });
+  if (error) {
+    return { error: error.message || "Could not update weather sensitivity." };
+  }
+  revalidateProjectPaths(projectId);
+  return { success: true };
 }

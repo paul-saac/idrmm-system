@@ -6,7 +6,7 @@ import { ganttBarColors } from "./gantt-bar-colors";
 import type { CostCategory } from "@/lib/cost-estimate/data";
 import { applyDependencySelection, dependencyKey, dependencyRows, dependencySelection, hasDependencyCycle, type DependencyRef } from "@/lib/cost-estimate/dependency-model";
 
-export function TaskDependenciesFields({ id, source, categories }: { id: string; source: DependencyRef; categories: CostCategory[] }) {
+export function TaskDependenciesFields({ id, source, categories, readOnly = false }: { id: string; source: DependencyRef; categories: CostCategory[]; readOnly?: boolean }) {
   const [initial] = useState(() => dependencySelection(categories, source));
   const [predecessors, setPredecessors] = useState(initial.predecessors);
   const [successors, setSuccessors] = useState(initial.successors);
@@ -50,14 +50,14 @@ export function TaskDependenciesFields({ id, source, categories }: { id: string;
         const key = dependencyKey(row), checked = selected.includes(key);
         const next = checked ? selected.filter(value => value !== key) : [...selected, key];
         return <label key={key} title={row.label}
-          className="relative grid min-h-10 cursor-pointer grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-4 border-b border-zinc-100 px-6 py-2 text-sm text-zinc-800 hover:bg-zinc-50">
+          className={`relative grid min-h-10 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-4 border-b border-zinc-100 px-6 py-2 text-sm text-zinc-800 ${readOnly ? "cursor-default" : "cursor-pointer hover:bg-zinc-50"}`}>
           <span aria-hidden="true" className="pointer-events-none absolute inset-y-px left-0 w-1"
             style={{ backgroundColor: ganttBarColors(row.colorId, row.kind === "task" ? "subtask" : row.isMilestone ? "milestone" : row.grouped ? "summary" : "standalone").backgroundColor }} />
           <span className="flex min-w-0 items-center gap-3">
           <span className="relative inline-flex size-[14px] shrink-0">
-            <input type="checkbox" checked={checked} onChange={() => (mode === "predecessor" ? setPredecessors : setSuccessors)(next)}
-              className="peer m-0 block size-[14px] shrink-0 cursor-pointer appearance-none rounded-[2px] border border-zinc-300 bg-white p-0 transition-colors checked:border-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-200 focus-visible:outline-none" />
-            <span className="pointer-events-none absolute top-[4px] left-[4px] block size-[6px] rounded-[1px] bg-zinc-900 opacity-0 peer-checked:opacity-100" />
+            <input type="checkbox" checked={checked} disabled={readOnly} onChange={() => { if (!readOnly) (mode === "predecessor" ? setPredecessors : setSuccessors)(next); }}
+              className="peer m-0 block size-[14px] shrink-0 cursor-pointer appearance-none rounded-[2px] border border-zinc-300 bg-white p-0 transition-colors checked:border-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-200 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:checked:border-zinc-400" />
+            <span className="pointer-events-none absolute top-[4px] left-[4px] block size-[6px] rounded-[1px] bg-zinc-900 opacity-0 peer-checked:opacity-100 peer-disabled:bg-zinc-400" />
           </span>
           <span className={`truncate ${row.grouped ? "font-medium" : ""}`}>{row.label}</span>
           </span>

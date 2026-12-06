@@ -69,6 +69,8 @@ export function SubtaskForm({
   projectCategories,
   assignedWorkers = [],
   proposalDraftMode = false,
+  weatherOnlyMode = false,
+  onWeatherSensitiveChange,
   draftResourceRequests = [],
   highlightedRequestId,
   onRequestDelete,
@@ -93,6 +95,9 @@ export function SubtaskForm({
   projectCategories?: CostCategory[];
   assignedWorkers?: Worker[];
   proposalDraftMode?: boolean;
+  /** Foreman live view: only Weather sensitive can be toggled; milestone, dependencies, and delete are read-only/hidden. */
+  weatherOnlyMode?: boolean;
+  onWeatherSensitiveChange?: (checked: boolean) => void;
   draftResourceRequests?: ProposedResourceRequest[];
   highlightedRequestId?: string | null;
   /** Closes this modal and opens the Material Breakdown modal with this
@@ -165,9 +170,9 @@ export function SubtaskForm({
           </div>
         )}
 
-        <TaskWeatherFields id={formId} isMilestone={task?.isMilestone} weatherSensitive={task?.weatherSensitive} />
+        <TaskWeatherFields id={formId} isMilestone={task?.isMilestone} weatherSensitive={task?.weatherSensitive} milestoneReadOnly={weatherOnlyMode} onWeatherSensitiveChange={weatherOnlyMode ? onWeatherSensitiveChange : undefined} />
 
-        {isEdit ? <TaskDependenciesFields id={formId} source={{ kind: "task", id: task.id }} categories={projectCategories ?? []} /> : <div className="flex flex-col gap-1.5">
+        {isEdit ? <TaskDependenciesFields id={formId} source={{ kind: "task", id: task.id }} categories={projectCategories ?? []} readOnly={weatherOnlyMode} /> : <div className="flex flex-col gap-1.5">
           <label
             htmlFor={`${formId}-relationship`}
             className="text-sm font-medium text-zinc-900"
@@ -267,30 +272,42 @@ export function SubtaskForm({
         </p>
       )}
       <ModalFooter>
-        <button
-          type="button"
-          onClick={onSuccess}
-          className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
-        >
-          Cancel
-        </button>
-        {isEdit && onRequestDelete && (
+        {weatherOnlyMode ? (
           <button
             type="button"
-            onClick={onRequestDelete}
-            className="cursor-pointer rounded border border-red-200 px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+            onClick={onSuccess}
+            className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
           >
-            Delete
+            Close
           </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onSuccess}
+              className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+            >
+              Cancel
+            </button>
+            {isEdit && onRequestDelete && (
+              <button
+                type="button"
+                onClick={onRequestDelete}
+                className="cursor-pointer rounded border border-red-200 px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+              >
+                Delete
+              </button>
+            )}
+            <button
+              type="submit"
+              form={formId}
+              disabled={pending}
+              className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {pending ? "Saving..." : "Save"}
+            </button>
+          </>
         )}
-        <button
-          type="submit"
-          form={formId}
-          disabled={pending}
-          className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {pending ? "Saving..." : "Save"}
-        </button>
       </ModalFooter>
     </div>
   );

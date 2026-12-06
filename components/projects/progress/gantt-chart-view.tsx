@@ -74,6 +74,7 @@ import {
 import {
   updateTaskPriority,
   updateCategoryPriority,
+  updateRowWeatherSensitive,
   createCategory,
   updateCategory,
   updateSubtask,
@@ -1472,6 +1473,7 @@ export function GanttChartView({
   const canProposeBaseline = isForemanPortal && canRecordProgress && !ganttLocked;
   const isDraftProposalActive = proposalDraftMode && canProposeBaseline;
   const canEditScheduleDates = canEdit || isDraftProposalActive;
+  const isForemanWeatherOnly = isForemanPortal && !isDraftProposalActive && canRecordProgress;
   const pendingProposalCount = useMemo(() => proposals.filter(p => p.status === "pending").length, [proposals]);
   const workerNameById = useMemo(() => {
     const map: Record<number, string> = {};
@@ -3088,7 +3090,10 @@ export function GanttChartView({
   }
   function handleBarDoubleClick(row: GanttTask) {
     cancelBarClick();
-    const canOpenModal = canEdit || (typeof proposalDraftMode === "boolean" && proposalDraftMode);
+    const canOpenModal =
+      canEdit ||
+      (typeof proposalDraftMode === "boolean" && proposalDraftMode) ||
+      (typeof isForemanWeatherOnly === "boolean" && isForemanWeatherOnly);
     if (!canOpenModal || barJustDraggedRef.current || row.id.startsWith(FILLER_ROW_ID_PREFIX)) return;
     setProgressModal(null);
     const task = taskById.get(row.id);
@@ -4120,6 +4125,21 @@ export function GanttChartView({
   }
 
   function handleModalSave(kind: ScheduleModalEdit["kind"], id: number, name: string, form: FormData) {
+    if (typeof isForemanWeatherOnly === "boolean" && isForemanWeatherOnly) {
+      const nextWeatherSensitive = form.get("weatherSensitive") === "on";
+      setModalSaveError(null);
+      if (kind === "category") setCategoryModal(null);
+      else setTaskModal(null);
+      setHighlightedDraftRequestId(null);
+      void updateRowWeatherSensitive(projectId, kind, id, nextWeatherSensitive).then((result) => {
+        if (result.error) {
+          setModalSaveError(result.error);
+          return;
+        }
+        router.refresh();
+      });
+      return;
+    }
     if (!canEditScheduleDates) return;
     const edit = scheduleModalEdit(kind, id, form);
     setModalSaveError(null);
@@ -6022,6 +6042,15 @@ export function GanttChartView({
             projectId={projectId}
             assignedWorkers={workers.filter(worker => (categoryWorkerAssignments[categoryModal.id] ?? []).includes(worker.id))}
             proposalDraftMode={isDraftProposalActive}
+            weatherOnlyMode={isForemanWeatherOnly}
+            onWeatherSensitiveChange={isForemanWeatherOnly ? (checked) => {
+              setModalSaveError(null);
+              void updateRowWeatherSensitive(projectId, "category", categoryModal.id, checked).then((result) => {
+                if (result.error) { setModalSaveError(result.error); return; }
+                router.refresh();
+              });
+            } : undefined}
+            showDeleteButton={!isForemanWeatherOnly}
             draftResourceRequests={draftResourceRequests.filter(r => r.targetKind === "category" && r.targetId === categoryModal.id)}
             highlightedRequestId={highlightedDraftRequestId}
             projectCategories={categoriesForDisplay}
@@ -6043,7 +6072,7 @@ export function GanttChartView({
               setCategoryModal(null);
               onOpenMaterialBreakdown();
             }}
-            onRequestDelete={() =>
+            onRequestDelete={isForemanWeatherOnly ? undefined : () =>
               confirmAndDelete(
                 "phase",
                 categoryModal.name,
@@ -6138,6 +6167,14 @@ export function GanttChartView({
             projectId={projectId}
             assignedWorkers={workers.filter(worker => (taskWorkerAssignments[taskModal.id] ?? []).includes(worker.id))}
             proposalDraftMode={isDraftProposalActive}
+            weatherOnlyMode={isForemanWeatherOnly}
+            onWeatherSensitiveChange={isForemanWeatherOnly ? (checked) => {
+              setModalSaveError(null);
+              void updateRowWeatherSensitive(projectId, "task", taskModal.id, checked).then((result) => {
+                if (result.error) { setModalSaveError(result.error); return; }
+                router.refresh();
+              });
+            } : undefined}
             draftResourceRequests={draftResourceRequests.filter(r => r.targetKind === "task" && r.targetId === taskModal.id)}
             highlightedRequestId={highlightedDraftRequestId}
             projectCategories={categoriesForDisplay}
@@ -6152,7 +6189,7 @@ export function GanttChartView({
               setTaskModal(null);
               onOpenMaterialBreakdown(viewedTaskId);
             }}
-            onRequestDelete={() =>
+            onRequestDelete={isForemanWeatherOnly ? undefined : () =>
               confirmAndDelete(
                 "task",
                 taskModal.name,

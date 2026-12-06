@@ -1669,6 +1669,7 @@ export interface Database {
       list_schedule_baselines: { Args: { p_project_id: number }; Returns: unknown };
       clear_schedule_baseline: { Args: { p_project_id: number; p_slot: number; p_expected_id: number }; Returns: undefined };
       restore_schedule_baseline: { Args: { p_project_id: number; p_slot: number; p_expected_id: number }; Returns: unknown };
+      set_schedule_weather_sensitive: { Args: { p_project_id: number; p_kind: string; p_row_id: number; p_weather_sensitive: boolean }; Returns: undefined };
       save_schedule_baseline: { Args: { p_project_id: number; p_name: string; p_reason: string; p_slot: number; p_expected_id: number | null }; Returns: unknown };
       save_current_progress_log: {
         Args: { p_project_id: number; p_kind: string; p_item_id: number; p_input: unknown };

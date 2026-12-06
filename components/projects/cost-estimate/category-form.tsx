@@ -29,6 +29,8 @@ export function CategoryForm({
   projectCategories,
   assignedWorkers = [],
   proposalDraftMode = false,
+  weatherOnlyMode = false,
+  onWeatherSensitiveChange,
   draftResourceRequests = [],
   highlightedRequestId,
   showDeleteButton,
@@ -56,6 +58,9 @@ export function CategoryForm({
   projectCategories?: CostCategory[];
   assignedWorkers?: Worker[];
   proposalDraftMode?: boolean;
+  /** Foreman live view: only Weather sensitive can be toggled; milestone, dependencies, and delete are read-only/hidden. */
+  weatherOnlyMode?: boolean;
+  onWeatherSensitiveChange?: (checked: boolean) => void;
   draftResourceRequests?: ProposedResourceRequest[];
   highlightedRequestId?: string | null;
   onViewMaterials?: () => void;
@@ -145,9 +150,9 @@ export function CategoryForm({
         )}
 
         {category && <TaskWeatherFields id={formId} showMilestone={category.hasTasks === false}
-          isMilestone={category.isMilestone} weatherSensitive={category.weatherSensitive} />}
+          isMilestone={category.isMilestone} weatherSensitive={category.weatherSensitive} milestoneReadOnly={weatherOnlyMode} onWeatherSensitiveChange={weatherOnlyMode ? onWeatherSensitiveChange : undefined} />}
 
-        {category && <TaskDependenciesFields id={formId} source={{ kind: "category", id: category.id }} categories={projectCategories ?? []} />}
+        {category && <TaskDependenciesFields id={formId} source={{ kind: "category", id: category.id }} categories={projectCategories ?? []} readOnly={weatherOnlyMode} />}
 
         {category && (
           <div
@@ -230,50 +235,62 @@ export function CategoryForm({
       )}
 
       <ModalFooter>
-        {showDelete && category && !onRequestDelete && (
-          <form
-            action={deleteFormAction}
-            className="mr-auto"
-            onSubmit={(e) => {
-              if (!window.confirm(`Delete "${category.name}"?`)) {
-                e.preventDefault();
-              }
-            }}
-          >
-            <button
-              type="submit"
-              disabled={deletePending}
-              className="flex cursor-pointer items-center gap-1.5 rounded border border-zinc-200 px-3 py-2 text-sm font-medium text-zinc-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Trash2 className="size-3.5" />
-              {deletePending ? <span className="inline-flex items-center gap-2"><Loader2 aria-hidden className="size-4 animate-spin" />Deleting...</span> : "Delete"}
-            </button>
-          </form>
-        )}
-        <button
-          type="button"
-          onClick={onSuccess}
-          className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
-        >
-          Cancel
-        </button>
-        {onRequestDelete && (
+        {weatherOnlyMode ? (
           <button
             type="button"
-            onClick={onRequestDelete}
-            className="cursor-pointer rounded border border-red-200 px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+            onClick={onSuccess}
+            className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
           >
-            Delete
+            Close
           </button>
+        ) : (
+          <>
+            {showDelete && category && !onRequestDelete && (
+              <form
+                action={deleteFormAction}
+                className="mr-auto"
+                onSubmit={(e) => {
+                  if (!window.confirm(`Delete "${category.name}"?`)) {
+                    e.preventDefault();
+                  }
+                }}
+              >
+                <button
+                  type="submit"
+                  disabled={deletePending}
+                  className="flex cursor-pointer items-center gap-1.5 rounded border border-zinc-200 px-3 py-2 text-sm font-medium text-zinc-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 className="size-3.5" />
+                  {deletePending ? <span className="inline-flex items-center gap-2"><Loader2 aria-hidden className="size-4 animate-spin" />Deleting...</span> : "Delete"}
+                </button>
+              </form>
+            )}
+            <button
+              type="button"
+              onClick={onSuccess}
+              className="cursor-pointer rounded border border-zinc-200 px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+            >
+              Cancel
+            </button>
+            {onRequestDelete && (
+              <button
+                type="button"
+                onClick={onRequestDelete}
+                className="cursor-pointer rounded border border-red-200 px-4 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+              >
+                Delete
+              </button>
+            )}
+            <button
+              type="submit"
+              form={formId}
+              disabled={pending}
+              className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {pending ? "Saving..." : category ? "Save" : "Add Category"}
+            </button>
+          </>
         )}
-        <button
-          type="submit"
-          form={formId}
-          disabled={pending}
-          className="cursor-pointer rounded bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {pending ? "Saving..." : category ? "Save" : "Add Category"}
-        </button>
       </ModalFooter>
     </div>
   );
