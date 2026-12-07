@@ -8,6 +8,9 @@ import { saveSetupPassword } from "./save-setup-password";
 import { getPasswordError } from "./password-policy";
 
 export async function acceptInvitation(_state: AuthActionState, form: FormData): Promise<AuthActionState> {
+  if (form.get("acceptedTerms") !== "on") {
+    return { error: "You must read and agree to the Terms and Conditions before setting your password." };
+  }
   const password = String(form.get("password") ?? "");
   const passwordError = getPasswordError(password);
   if (passwordError) return { error: passwordError };
